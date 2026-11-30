@@ -41,6 +41,32 @@ export function isAllowedAppOrigin(rawUrl: string, allowedOrigin: string): boole
     return parsed !== null && parsed.origin === allowedOrigin;
 }
 
+export function isAuthorizedSettingsSender(options: {
+    senderWebContentsId: number;
+    settingsWebContentsId: number | null | undefined;
+    senderUrl: string;
+    expectedSettingsUrl: string;
+}): boolean {
+    if (
+        typeof options.settingsWebContentsId !== "number"
+        || options.senderWebContentsId !== options.settingsWebContentsId
+    ) {
+        return false;
+    }
+
+    const senderParsed = parseUrlSafe(options.senderUrl);
+    const expectedParsed = parseUrlSafe(options.expectedSettingsUrl);
+    if (!senderParsed || !expectedParsed) {
+        return false;
+    }
+
+    return (
+        senderParsed.protocol === "file:"
+        && expectedParsed.protocol === "file:"
+        && senderParsed.pathname === expectedParsed.pathname
+    );
+}
+
 export function isAllowedPrintWindowUrl(rawUrl: string, allowedOrigin: string): boolean {
     const parsed = parseUrlSafe(rawUrl);
     if (!parsed || parsed.origin !== allowedOrigin) {

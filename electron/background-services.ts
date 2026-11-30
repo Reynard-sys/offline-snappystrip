@@ -13,8 +13,10 @@ export type HttpJsonResult = {
     error?: string;
 };
 
+export type InternalApiMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
 export type InternalApiInvoker = (
-    method: "GET" | "POST",
+    method: InternalApiMethod,
     apiPath: string,
     body?: Record<string, unknown>,
 ) => Promise<HttpJsonResult>;
