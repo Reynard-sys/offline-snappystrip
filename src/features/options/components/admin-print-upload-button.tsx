@@ -1,7 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePhysicalPrintAccess } from "@/hooks/use-physical-print-access";
+import { isAcceptedImageFile } from "@/lib/accepted-image-file";
 import { startPhysicalPrintJob } from "@/lib/physical-print/start-print-job";
 import {
     DEFAULT_PHYSICAL_PRINT_PAPER_SIZE,
@@ -11,6 +12,9 @@ import {
 import { Printer, X, Upload, ChevronRight } from "lucide-react";
 
 type PrintStatus = "idle" | "preparing" | "error";
+
+const isPrintableImageFile = (file: File) =>
+    file.type.startsWith("image/") || isAcceptedImageFile(file);
 
 export default function AdminPrintUploadButton() {
     const canUsePhysicalPrint = usePhysicalPrintAccess();
@@ -24,6 +28,27 @@ export default function AdminPrintUploadButton() {
 
     const fileInputRef = useRef<HTMLInputElement>(null);
 
+    useEffect(() => {
+        if (!isModalOpen) return;
+
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === "Escape" && printStatus !== "preparing") {
+                setIsModalOpen(false);
+                setSelectedMode(null);
+                setSelectedPaperSize(DEFAULT_PHYSICAL_PRINT_PAPER_SIZE);
+                setUploadedFile(null);
+                setPrintStatus("idle");
+                setIsDragging(false);
+                if (fileInputRef.current) {
+                    fileInputRef.current.value = "";
+                }
+            }
+        };
+
+        window.addEventListener("keydown", handleKeyDown);
+        return () => window.removeEventListener("keydown", handleKeyDown);
+    }, [isModalOpen, printStatus]);
+
     if (!canUsePhysicalPrint) return null;
 
     const resetModal = () => {
@@ -32,6 +57,9 @@ export default function AdminPrintUploadButton() {
         setUploadedFile(null);
         setPrintStatus("idle");
         setIsDragging(false);
+        if (fileInputRef.current) {
+            fileInputRef.current.value = "";
+        }
     };
 
     const openModal = () => {
@@ -46,6 +74,10 @@ export default function AdminPrintUploadButton() {
 
     const handleFileChange = (file: File | null) => {
         if (!file) return;
+        if (!isPrintableImageFile(file)) {
+            setPrintStatus("error");
+            return;
+        }
         setUploadedFile(file);
         setPrintStatus("idle");
     };
@@ -53,13 +85,14 @@ export default function AdminPrintUploadButton() {
     const handleInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0] ?? null;
         handleFileChange(file);
+        event.target.value = "";
     };
 
     const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
         event.preventDefault();
         setIsDragging(false);
         const file = event.dataTransfer.files?.[0] ?? null;
-        if (file && file.type.startsWith("image/")) {
+        if (file) {
             handleFileChange(file);
         }
     };
@@ -79,14 +112,17 @@ export default function AdminPrintUploadButton() {
         setPrintStatus("preparing");
 
         try {
-            const sourceBlob = new Blob([await uploadedFile.arrayBuffer()], {
-                type: uploadedFile.type || "image/png",
-            });
+            // Preserve synchronous user gesture so window.open inside startPhysicalPrintJob
+            // is never blocked by macOS Safari / Chromium popup blockers.
+            const sourceBlob = uploadedFile.type
+                ? uploadedFile
+                : uploadedFile.slice(0, uploadedFile.size, "image/png");
 
             await startPhysicalPrintJob({ sourceBlob, mode: selectedMode, paperSize: selectedPaperSize });
             setPrintStatus("idle");
             closeModal();
-        } catch {
+        } catch (error) {
+            console.error("Admin print upload failed:", error);
             setPrintStatus("error");
         }
     };
@@ -174,7 +210,12 @@ export default function AdminPrintUploadButton() {
                                             key={mode}
                                             id={`admin-print-mode-${mode.replace(" ", "-").toLowerCase()}`}
                                             type="button"
-                                            onClick={() => setSelectedMode(mode)}
+                                            onClick={() => {
+                                                setSelectedMode(mode);
+                                                if (printStatus === "error") {
+                                                    setPrintStatus("idle");
+                                                }
+                                            }}
                                             aria-pressed={selectedMode === mode}
                                             className={`flex-1 py-[calc(10/412*100vw)] md:py-[calc(12/834*100vw)] lg:py-[calc(12/1440*var(--dw))] rounded-[calc(6/412*100vw)] md:rounded-[calc(6/834*100vw)] lg:rounded-[calc(6/1440*var(--dw))] border font-quicksand font-bold text-[calc(13/412*100vw)] md:text-[calc(14/834*100vw)] lg:text-[calc(14/1440*var(--dw))] transition-colors cursor-pointer ${
                                                 selectedMode === mode
