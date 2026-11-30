@@ -16,18 +16,28 @@ export type ResolvedSmtpConfig = {
     pass: string;
     from: string;
     rejectUnauthorized: boolean;
-    source: "settings" | "env";
+    source: "keychain" | "settings" | "env";
 };
 
 export type SmtpConfigSummary = {
     configured: boolean;
-    source: "settings" | "env" | "none";
+    source: "keychain" | "settings" | "env" | "none";
     host: string | null;
     port: number | null;
     secure: boolean;
+    user: string | null;
     from: string | null;
+    rejectUnauthorized: boolean;
     hasCredentials: boolean;
 };
+
+export type RuntimeSmtpConfigInput = Omit<ResolvedSmtpConfig, "source">;
+
+type GlobalSmtpState = typeof globalThis & {
+    __snappystripRuntimeSmtpConfig?: ResolvedSmtpConfig | null;
+};
+
+const globalForSmtp = globalThis as GlobalSmtpState;
 
 type CachedTransport = {
     fingerprint: string;
@@ -151,8 +161,52 @@ function parseSmtpConfigFromEnv(env: LocalEnv): ResolvedSmtpConfig | null {
     };
 }
 
+export function setRuntimeSmtpConfigOverride(
+    config: RuntimeSmtpConfigInput | null,
+): ResolvedSmtpConfig | null {
+    if (!config) {
+        globalForSmtp.__snappystripRuntimeSmtpConfig = null;
+        resetEmailTransport();
+        return null;
+    }
+
+    const host = config.host.trim();
+    const port = parsePortValue(config.port, 587);
+    const user = config.user.trim();
+    const pass = config.pass;
+    const from = config.from.trim();
+
+    if (!host || !port || !user || !pass || !from) {
+        throw new Error("Incomplete SMTP configuration.");
+    }
+
+    const normalized: ResolvedSmtpConfig = {
+        host,
+        port,
+        secure: Boolean(config.secure),
+        user,
+        pass,
+        from,
+        rejectUnauthorized: config.rejectUnauthorized !== false,
+        source: "keychain",
+    };
+
+    globalForSmtp.__snappystripRuntimeSmtpConfig = normalized;
+    resetEmailTransport();
+    return { ...normalized };
+}
+
+export function getRuntimeSmtpConfigOverride(): ResolvedSmtpConfig | null {
+    const stored = globalForSmtp.__snappystripRuntimeSmtpConfig;
+    return stored ? { ...stored } : null;
+}
+
 export function resolveSmtpConfig(env: LocalEnv = process.env): ResolvedSmtpConfig | null {
-    return parseSmtpConfigFromSettings(env) ?? parseSmtpConfigFromEnv(env);
+    return (
+        getRuntimeSmtpConfigOverride()
+        ?? parseSmtpConfigFromSettings(env)
+        ?? parseSmtpConfigFromEnv(env)
+    );
 }
 
 export function isSmtpConfigured(env: LocalEnv = process.env): boolean {
@@ -169,7 +223,9 @@ export function getSmtpConfigSummary(env: LocalEnv = process.env): SmtpConfigSum
             host: null,
             port: null,
             secure: false,
+            user: null,
             from: null,
+            rejectUnauthorized: true,
             hasCredentials: false,
         };
     }
@@ -180,9 +236,48 @@ export function getSmtpConfigSummary(env: LocalEnv = process.env): SmtpConfigSum
         host: config.host,
         port: config.port,
         secure: config.secure,
+        user: config.user,
         from: config.from,
+        rejectUnauthorized: config.rejectUnauthorized,
         hasCredentials: Boolean(config.user && config.pass),
     };
+}
+
+export async function verifySmtpConnection(
+    config?: RuntimeSmtpConfigInput | ResolvedSmtpConfig | null,
+    env: LocalEnv = process.env,
+): Promise<void> {
+    const resolved = config ?? resolveSmtpConfig(env);
+
+    if (!resolved) {
+        throw new Error("Missing SMTP configuration.");
+    }
+
+    const transporter = nodemailer.createTransport({
+        host: resolved.host,
+        port: resolved.port,
+        secure: resolved.secure,
+        connectionTimeout: 8_000,
+        greetingTimeout: 8_000,
+        socketTimeout: 10_000,
+        auth: {
+            user: resolved.user,
+            pass: resolved.pass,
+        },
+        tls: {
+            rejectUnauthorized: resolved.rejectUnauthorized,
+        },
+    });
+
+    try {
+        await transporter.verify();
+    } finally {
+        try {
+            transporter.close();
+        } catch {
+            // Ignore transport close errors after verification.
+        }
+    }
 }
 
 function getTransportFingerprint(config: ResolvedSmtpConfig): string {

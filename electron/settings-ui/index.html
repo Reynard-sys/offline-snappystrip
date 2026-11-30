@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta
+        http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';"
+    >
+    <title>SnappyStrip Booth Settings</title>
+    <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+    <div class="app-shell">
+        <aside class="sidebar" aria-label="Booth Settings Sections">
+            <div class="sidebar-brand">
+                <div class="brand-badge">Booth Operator</div>
+                <h1>Booth Settings</h1>
+                <p id="app-version-label" class="muted-small">SnappyStrip Desktop</p>
+            </div>
+
+            <nav class="nav-list">
+                <button type="button" class="nav-item active" data-section="lan">
+                    <span class="nav-title">LAN &amp; Connectivity</span>
+                    <span id="nav-lan-meta" class="nav-meta">Checking...</span>
+                </button>
+                <button type="button" class="nav-item" data-section="wifi">
+                    <span class="nav-title">Wi-Fi QR Placard</span>
+                    <span id="nav-wifi-meta" class="nav-meta">Not configured</span>
+                </button>
+                <button type="button" class="nav-item" data-section="email">
+                    <span class="nav-title">Email Outbox &amp; SMTP</span>
+                    <span id="nav-email-meta" class="nav-meta">0 queued</span>
+                </button>
+                <button type="button" class="nav-item" data-section="backup">
+                    <span class="nav-title">Event Auto-Backup</span>
+                    <span id="nav-backup-meta" class="nav-meta">Loading...</span>
+                </button>
+                <button type="button" class="nav-item" data-section="kiosk">
+                    <span class="nav-title">Display &amp; Kiosk Mode</span>
+                    <span id="nav-kiosk-meta" class="nav-meta">Windowed</span>
+                </button>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="status-pill-row">
+                    <span id="header-online-pill" class="pill pill-neutral">Network</span>
+                    <span id="header-kiosk-pill" class="pill pill-neutral">Windowed</span>
+                </div>
+                <p id="header-lan-url" class="mono sidebar-url">Detecting LAN URL...</p>
+            </div>
+        </aside>
+
+        <main class="content">
+            <header class="top-status-bar">
+                <div>
+                    <h2 id="active-section-title">Live LAN &amp; Connectivity</h2>
+                    <p id="active-section-subtitle" class="muted">
+                        Monitor guest download network address, interface routing, and server health.
+                    </p>
+                </div>
+                <div class="top-actions">
+                    <span id="toast-banner" class="toast hidden" role="status" aria-live="polite"></span>
+                </div>
+            </header>
+
+            <!-- 1. LAN & Connectivity -->
+            <section id="section-lan" class="panel-group active">
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Active Booth Download URL</h3>
+                            <p class="muted-small">Guests scan QR codes pointing to this local network address.</p>
+                        </div>
+                        <button type="button" id="lan-refresh-btn" class="btn btn-secondary">Refresh</button>
+                    </div>
+                    <div class="url-copy-row">
+                        <code id="lan-active-url" class="url-box">Unavailable</code>
+                        <button type="button" id="lan-copy-btn" class="btn btn-primary">Copy URL</button>
+                    </div>
+                    <div class="meta-grid">
+                        <div class="meta-item">
+                            <span class="meta-label">Active Interface</span>
+                            <strong id="lan-active-iface">—</strong>
+                        </div>
+                        <div class="meta-item">
+                            <span class="meta-label">Local Server Port</span>
+                            <strong id="lan-server-port">—</strong>
+                        </div>
+                        <div class="meta-item">
+                            <span class="meta-label">Internet Status</span>
+                            <strong id="lan-online-state">—</strong>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3>Preferred Network Interface</h3>
+                    <p class="muted-small">
+                        Lock QR download links to a specific Wi-Fi or Ethernet adapter, or leave on Auto.
+                    </p>
+                    <div class="inline-field">
+                        <select id="lan-interface-select" class="input"></select>
+                    </div>
+                    <div id="lan-interfaces-list" class="sub-list"></div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Quick Local Connectivity Check</h3>
+                            <p class="muted-small">
+                                Verifies loopback and LAN <code>/api/health</code> endpoints and SQLite WAL status.
+                            </p>
+                        </div>
+                        <button type="button" id="connectivity-check-btn" class="btn btn-primary">
+                            Run Health Check
+                        </button>
+                    </div>
+                    <div id="connectivity-results" class="check-results">
+                        <p class="muted-small">Click &ldquo;Run Health Check&rdquo; to test loopback and LAN reachability.</p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 2. Wi-Fi Join QR Placard -->
+            <section id="section-wifi" class="panel-group">
+                <div class="wifi-layout">
+                    <div class="card">
+                        <h3>Event Wi-Fi Credentials</h3>
+                        <p class="muted-small">
+                            Create a scannable Wi-Fi Join QR placard so guests connect to your booth network in one tap.
+                            Passwords are encrypted via macOS Keychain.
+                        </p>
+                        <form id="wifi-form" class="form-stack">
+                            <label class="field">
+                                <span>Network Name (SSID)</span>
+                                <input id="wifi-ssid" type="text" class="input" maxlength="64" placeholder="SnappyStrip-Booth-5G" required>
+                            </label>
+
+                            <div class="field-row">
+                                <label class="field">
+                                    <span>Security</span>
+                                    <select id="wifi-security" class="input">
+                                        <option value="WPA">WPA / WPA2 / WPA3</option>
+                                        <option value="WEP">WEP</option>
+                                        <option value="nopass">Open (No Password)</option>
+                                    </select>
+                                </label>
+                                <label class="field">
+                                    <span>Wi-Fi Password</span>
+                                    <div class="password-row">
+                                        <input id="wifi-password" type="password" class="input" maxlength="128" autocomplete="off">
+                                        <button type="button" id="wifi-toggle-pass-btn" class="btn btn-secondary">Show</button>
+                                    </div>
+                                </label>
+                            </div>
+
+                            <div class="checkbox-row">
+                                <label class="checkbox-label">
+                                    <input id="wifi-hidden" type="checkbox">
+                                    <span>Hidden SSID</span>
+                                </label>
+                                <label class="checkbox-label">
+                                    <input id="wifi-show-password" type="checkbox" checked>
+                                    <span>Show password text on printed placard</span>
+                                </label>
+                            </div>
+
+                            <label class="field">
+                                <span>Placard Title</span>
+                                <input id="wifi-title" type="text" class="input" maxlength="100" value="Join Booth Wi-Fi">
+                            </label>
+
+                            <label class="field">
+                                <span>Guest Instructions Subtitle</span>
+                                <textarea id="wifi-subtitle" class="input textarea" rows="2" maxlength="240">Scan this QR code with your phone camera to connect and download your SnappyStrip photos.</textarea>
+                            </label>
+
+                            <div class="button-row">
+                                <button type="submit" id="wifi-save-btn" class="btn btn-secondary">Save &amp; Preview</button>
+                                <button type="button" id="wifi-print-btn" class="btn btn-primary">Print Wi-Fi Placard...</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <div class="card wifi-preview-card">
+                        <h3>Live QR Placard Preview</h3>
+                        <div class="qr-preview-box">
+                            <img id="wifi-qr-image" class="qr-preview-img hidden" alt="Wi-Fi Join QR Code Preview">
+                            <div id="wifi-qr-placeholder" class="qr-placeholder">
+                                Enter SSID &amp; click &ldquo;Save &amp; Preview&rdquo;
+                            </div>
+                        </div>
+                        <div class="payload-preview">
+                            <span class="meta-label">QR Payload</span>
+                            <code id="wifi-payload-preview" class="code-wrap">Not generated yet</code>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 3. Email Outbox & SMTP -->
+            <section id="section-email" class="panel-group">
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Email Outbox Queue</h3>
+                            <p class="muted-small">Offline emails wait safely in SQLite until internet returns.</p>
+                        </div>
+                        <div class="button-row">
+                            <button type="button" id="outbox-refresh-btn" class="btn btn-secondary">Refresh</button>
+                            <button type="button" id="outbox-flush-btn" class="btn btn-primary">Flush / Retry Now</button>
+                        </div>
+                    </div>
+
+                    <div class="stats-grid">
+                        <div class="stat-box">
+                            <span class="stat-label">Queued</span>
+                            <strong id="outbox-queued-count">0</strong>
+                        </div>
+                        <div class="stat-box">
+                            <span class="stat-label">Sent</span>
+                            <strong id="outbox-sent-count">0</strong>
+                        </div>
+                        <div class="stat-box">
+                            <span class="stat-label">Failed</span>
+                            <strong id="outbox-failed-count">0</strong>
+                        </div>
+                        <div class="stat-box">
+                            <span class="stat-label">Total</span>
+                            <strong id="outbox-total-count">0</strong>
+                        </div>
+                    </div>
+
+                    <div id="outbox-jobs-list" class="sub-list"></div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h3>SMTP Credentials (macOS Keychain)</h3>
+                            <p id="smtp-status-subtitle" class="muted-small">
+                                Passwords are encrypted using Electron safeStorage / macOS Keychain.
+                            </p>
+                        </div>
+                        <span id="smtp-source-pill" class="pill pill-neutral">Not Configured</span>
+                    </div>
+
+                    <form id="smtp-form" class="form-stack">
+                        <div class="field-row">
+                            <label class="field">
+                                <span>SMTP Host</span>
+                                <input id="smtp-host" type="text" class="input" placeholder="smtp.gmail.com" required>
+                            </label>
+                            <label class="field">
+                                <span>Port</span>
+                                <input id="smtp-port" type="number" class="input" min="1" max="65535" value="587" required>
+                            </label>
+                        </div>
+
+                        <div class="field-row">
+                            <label class="field">
+                                <span>Username</span>
+                                <input id="smtp-user" type="text" class="input" placeholder="booth@yourdomain.com" required>
+                            </label>
+                            <label class="field">
+                                <span>Password (Keychain)</span>
+                                <input id="smtp-pass" type="password" class="input" placeholder="Leave blank to keep stored password" autocomplete="off">
+                            </label>
+                        </div>
+
+                        <label class="field">
+                            <span>From Address</span>
+                            <input id="smtp-from" type="text" class="input" placeholder="SnappyStrip Booth <booth@yourdomain.com>" required>
+                        </label>
+
+                        <div class="checkbox-row">
+                            <label class="checkbox-label">
+                                <input id="smtp-secure" type="checkbox">
+                                <span>Use Implicit TLS (Port 465)</span>
+                            </label>
+                            <label class="checkbox-label">
+                                <input id="smtp-reject-unauth" type="checkbox" checked>
+                                <span>Verify TLS Certificate (Recommended)</span>
+                            </label>
+                        </div>
+
+                        <div class="button-row">
+                            <button type="submit" id="smtp-save-btn" class="btn btn-primary">Save to Keychain</button>
+                            <button type="button" id="smtp-test-btn" class="btn btn-secondary">Test Connection</button>
+                            <button type="button" id="smtp-clear-btn" class="btn btn-danger">Clear SMTP</button>
+                        </div>
+                    </form>
+                </div>
+            </section>
+
+            <!-- 4. Event Auto-Backup -->
+            <section id="section-backup" class="panel-group">
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Automatic Event Archival</h3>
+                            <p class="muted-small">
+                                Copies every final photo strip and video into a dated local or external drive folder.
+                            </p>
+                        </div>
+                        <label class="switch-label">
+                            <input id="backup-enabled-toggle" type="checkbox">
+                            <span id="backup-enabled-text">Enabled</span>
+                        </label>
+                    </div>
+
+                    <div class="field">
+                        <span>Destination Folder</span>
+                        <code id="backup-folder-path" class="url-box">—</code>
+                    </div>
+
+                    <div class="button-row">
+                        <button type="button" id="backup-pick-btn" class="btn btn-primary">Choose Folder...</button>
+                        <button type="button" id="backup-reset-btn" class="btn btn-secondary">Reset to Default</button>
+                        <button type="button" id="backup-open-today-btn" class="btn btn-secondary">
+                            Open Today&rsquo;s Folder in Finder
+                        </button>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3>Backup Activity &amp; Counters</h3>
+                    <div class="stats-grid">
+                        <div class="stat-box">
+                            <span class="stat-label">Today Photos</span>
+                            <strong id="backup-today-photos">0</strong>
+                        </div>
+                        <div class="stat-box">
+                            <span class="stat-label">Today Videos</span>
+                            <strong id="backup-today-videos">0</strong>
+                        </div>
+                        <div class="stat-box">
+                            <span class="stat-label">Total Archived</span>
+                            <strong id="backup-total-files">0</strong>
+                        </div>
+                        <div class="stat-box">
+                            <span class="stat-label">Last Backup</span>
+                            <strong id="backup-last-at">Never</strong>
+                        </div>
+                    </div>
+                    <div id="backup-last-error" class="alert-box hidden"></div>
+                </div>
+            </section>
+
+            <!-- 5. Booth Display / Kiosk Mode -->
+            <section id="section-kiosk" class="panel-group">
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Booth Display / Kiosk Mode</h3>
+                            <p class="muted-small">
+                                Locks the main booth window into fullscreen kiosk mode for guest events.
+                                Press <code>Ctrl+Cmd+K</code> or use the macOS <strong>Booth</strong> menu anytime to toggle.
+                            </p>
+                        </div>
+                        <span id="kiosk-status-badge" class="pill pill-neutral">Windowed</span>
+                    </div>
+
+                    <div class="kiosk-actions">
+                        <button type="button" id="kiosk-toggle-btn" class="btn btn-primary">
+                            Enter Kiosk Mode
+                        </button>
+                        <p class="muted-small">
+                            While in Kiosk Mode, <code>Cmd+,</code> continues to open this Booth Settings window.
+                        </p>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <script src="./renderer.js"></script>
+</body>
+</html>
