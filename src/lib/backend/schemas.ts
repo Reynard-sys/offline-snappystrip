@@ -46,13 +46,13 @@ export const sendEmailSchema = z.object({
     assetId: z.string().uuid(),
     assetSessionToken: z.string().min(32).max(2_048),
     videoAssetId: z.string().uuid().optional(),
-    recipientEmail: z.string().email(),
+    recipientEmail: z.string().trim().email(),
     deviceTimeZone: deviceTimeZoneSchema.optional(),
     stripMode: stripModeSchema.optional(),
 });
 
 export const sendDirectImageEmailSchema = z.object({
-    recipientEmail: z.string().email(),
+    recipientEmail: z.string().trim().email(),
     videoAssetId: z.string().uuid().optional(),
     deviceTimeZone: deviceTimeZoneSchema.optional(),
     stripMode: stripModeSchema.optional(),

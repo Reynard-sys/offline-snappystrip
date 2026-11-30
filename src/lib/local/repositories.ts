@@ -72,6 +72,7 @@ export type EmailOutboxRecord = {
     recipient_email_hash: string;
     subject: string;
     delivery_mode: EmailOutboxDeliveryMode;
+    strip_mode: string | null;
     image_attachment_key: string | null;
     image_mime_type: string | null;
     image_filename: string | null;
@@ -81,12 +82,21 @@ export type EmailOutboxRecord = {
     status: EmailOutboxStatus;
     attempt_count: number;
     last_attempt_at: string | null;
+    next_attempt_at: string | null;
     provider_message_id: string | null;
     error_message: string | null;
     delete_after: string | null;
     created_at: string;
     updated_at: string;
     sent_at: string | null;
+};
+
+export type EmailOutboxSummary = {
+    queued: number;
+    sending: number;
+    sent: number;
+    failed: number;
+    total: number;
 };
 
 export type AppSettingRecord = {
@@ -637,6 +647,7 @@ export type CreateEmailOutboxJobInput = {
     recipientEmailHash: string;
     subject?: string;
     deliveryMode: EmailOutboxDeliveryMode;
+    stripMode?: string | null;
     imageAttachmentKey?: string | null;
     imageMimeType?: string | null;
     imageFilename?: string | null;
@@ -644,33 +655,33 @@ export type CreateEmailOutboxJobInput = {
     videoMimeType?: string | null;
     videoFilename?: string | null;
     status?: EmailOutboxStatus;
+    nextAttemptAt?: string | null;
     deleteAfter?: string | null;
     createdAt?: string;
 };
 
-export function createEmailOutboxJob(
+function insertEmailOutboxJobRow(
+    db: ReturnType<typeof getLocalDatabase>,
     input: CreateEmailOutboxJobInput,
-    env: LocalEnv = process.env,
-): EmailOutboxRecord {
-    const db = getLocalDatabase(env);
+): string {
     const id = input.id ?? crypto.randomUUID();
     const timestamp = input.createdAt ?? nowIso();
 
     db.prepare(`
         INSERT INTO email_outbox (
             id, download_link_id, asset_id, download_session_id,
-            recipient_email, recipient_email_hash, subject, delivery_mode,
+            recipient_email, recipient_email_hash, subject, delivery_mode, strip_mode,
             image_attachment_key, image_mime_type, image_filename,
             video_attachment_key, video_mime_type, video_filename,
-            status, attempt_count, last_attempt_at, provider_message_id,
+            status, attempt_count, last_attempt_at, next_attempt_at, provider_message_id,
             error_message, delete_after, created_at, updated_at, sent_at
         )
         VALUES (
             @id, @download_link_id, @asset_id, @download_session_id,
-            @recipient_email, @recipient_email_hash, @subject, @delivery_mode,
+            @recipient_email, @recipient_email_hash, @subject, @delivery_mode, @strip_mode,
             @image_attachment_key, @image_mime_type, @image_filename,
             @video_attachment_key, @video_mime_type, @video_filename,
-            @status, 0, NULL, NULL,
+            @status, 0, NULL, @next_attempt_at, NULL,
             NULL, @delete_after, @created_at, @updated_at, NULL
         )
     `).run({
@@ -682,6 +693,7 @@ export function createEmailOutboxJob(
         recipient_email_hash: input.recipientEmailHash,
         subject: input.subject ?? "",
         delivery_mode: input.deliveryMode,
+        strip_mode: input.stripMode ?? null,
         image_attachment_key: input.imageAttachmentKey ?? null,
         image_mime_type: input.imageMimeType ?? null,
         image_filename: input.imageFilename ?? null,
@@ -689,12 +701,67 @@ export function createEmailOutboxJob(
         video_mime_type: input.videoMimeType ?? null,
         video_filename: input.videoFilename ?? null,
         status: input.status ?? "queued",
+        next_attempt_at: input.nextAttemptAt ?? null,
         delete_after: input.deleteAfter ?? null,
         created_at: timestamp,
         updated_at: timestamp,
     });
 
+    return id;
+}
+
+export function createEmailOutboxJob(
+    input: CreateEmailOutboxJobInput,
+    env: LocalEnv = process.env,
+): EmailOutboxRecord {
+    const db = getLocalDatabase(env);
+    const id = insertEmailOutboxJobRow(db, input);
+
     return getEmailOutboxJobById(id, env)!;
+}
+
+export type ReserveEmailOutboxSlotResult =
+    | { ok: true; job: EmailOutboxRecord; activeCount: number }
+    | { ok: false; reason: "limit_reached"; activeCount: number };
+
+export function reserveEmailOutboxSlotAndCreateJob(
+    input: CreateEmailOutboxJobInput,
+    maxPerSession: number,
+    env: LocalEnv = process.env,
+): ReserveEmailOutboxSlotResult {
+    const db = getLocalDatabase(env);
+
+    const tx = db.transaction((): ReserveEmailOutboxSlotResult => {
+        const row = db
+            .prepare(`
+                SELECT COUNT(*) AS count
+                FROM email_outbox
+                WHERE download_session_id = ?
+                  AND status IN ('queued', 'sending', 'sent')
+            `)
+            .get(input.downloadSessionId) as { count: number };
+
+        if (row.count >= maxPerSession) {
+            return {
+                ok: false,
+                reason: "limit_reached",
+                activeCount: row.count,
+            };
+        }
+
+        const id = insertEmailOutboxJobRow(db, input);
+        const created = db
+            .prepare("SELECT * FROM email_outbox WHERE id = ?")
+            .get(id) as EmailOutboxRecord;
+
+        return {
+            ok: true,
+            job: created,
+            activeCount: row.count + 1,
+        };
+    });
+
+    return tx.immediate();
 }
 
 export function getEmailOutboxJobById(
@@ -764,10 +831,12 @@ export type UpdateEmailOutboxJobInput = {
     attemptCount?: number;
     incrementAttemptCount?: boolean;
     lastAttemptAt?: string | null;
+    nextAttemptAt?: string | null;
     providerMessageId?: string | null;
     errorMessage?: string | null;
     deleteAfter?: string | null;
     sentAt?: string | null;
+    stripMode?: string | null;
     imageAttachmentKey?: string | null;
     videoAttachmentKey?: string | null;
 };
@@ -795,6 +864,10 @@ export function updateEmailOutboxJob(
         clauses.push("last_attempt_at = @last_attempt_at");
         params.last_attempt_at = updates.lastAttemptAt;
     }
+    if (updates.nextAttemptAt !== undefined) {
+        clauses.push("next_attempt_at = @next_attempt_at");
+        params.next_attempt_at = updates.nextAttemptAt;
+    }
     if (updates.providerMessageId !== undefined) {
         clauses.push("provider_message_id = @provider_message_id");
         params.provider_message_id = updates.providerMessageId;
@@ -810,6 +883,10 @@ export function updateEmailOutboxJob(
     if (updates.sentAt !== undefined) {
         clauses.push("sent_at = @sent_at");
         params.sent_at = updates.sentAt;
+    }
+    if (updates.stripMode !== undefined) {
+        clauses.push("strip_mode = @strip_mode");
+        params.strip_mode = updates.stripMode;
     }
     if (updates.imageAttachmentKey !== undefined) {
         clauses.push("image_attachment_key = @image_attachment_key");
@@ -835,6 +912,168 @@ export function updateEmailOutboxJob(
     }
 
     return getEmailOutboxJobById(id, env);
+}
+
+export function countDueEmailOutboxJobs(
+    options: { nowIso?: string; force?: boolean } = {},
+    env: LocalEnv = process.env,
+): number {
+    const db = getLocalDatabase(env);
+    const currentIso = options.nowIso ?? nowIso();
+
+    if (options.force) {
+        const row = db
+            .prepare("SELECT COUNT(*) AS count FROM email_outbox WHERE status IN ('queued', 'failed')")
+            .get() as { count: number };
+        return row.count;
+    }
+
+    const row = db
+        .prepare(`
+            SELECT COUNT(*) AS count
+            FROM email_outbox
+            WHERE status = 'queued'
+               OR (status = 'failed' AND (next_attempt_at IS NULL OR next_attempt_at <= ?))
+        `)
+        .get(currentIso) as { count: number };
+
+    return row.count;
+}
+
+export function claimDueEmailOutboxJobs(
+    options: { nowIso?: string; limit?: number; force?: boolean; excludeIds?: readonly string[] } = {},
+    env: LocalEnv = process.env,
+): EmailOutboxRecord[] {
+    const db = getLocalDatabase(env);
+    const currentIso = options.nowIso ?? nowIso();
+    const limit = Math.max(1, options.limit ?? 25);
+    const force = Boolean(options.force);
+    const excludeIds = (options.excludeIds ?? []).filter(
+        (id): id is string => typeof id === "string" && id.length > 0,
+    );
+
+    const tx = db.transaction((): EmailOutboxRecord[] => {
+        const excludeClause = excludeIds.length > 0
+            ? `AND id NOT IN (${excludeIds.map(() => "?").join(", ")})`
+            : "";
+
+        const candidates = force
+            ? (db
+                .prepare(`
+                    SELECT id FROM email_outbox
+                    WHERE status IN ('queued', 'failed')
+                      ${excludeClause}
+                    ORDER BY created_at ASC, rowid ASC
+                    LIMIT ?
+                `)
+                .all(...excludeIds, limit) as Array<{ id: string }>)
+            : (db
+                .prepare(`
+                    SELECT id FROM email_outbox
+                    WHERE (
+                        status = 'queued'
+                        OR (status = 'failed' AND (next_attempt_at IS NULL OR next_attempt_at <= ?))
+                    )
+                      ${excludeClause}
+                    ORDER BY created_at ASC, rowid ASC
+                    LIMIT ?
+                `)
+                .all(currentIso, ...excludeIds, limit) as Array<{ id: string }>);
+
+        if (candidates.length === 0) {
+            return [];
+        }
+
+        const updateStmt = db.prepare(`
+            UPDATE email_outbox
+            SET status = 'sending',
+                attempt_count = attempt_count + 1,
+                last_attempt_at = @now,
+                next_attempt_at = NULL,
+                updated_at = @now
+            WHERE id = @id
+              AND status IN ('queued', 'failed')
+        `);
+        const selectStmt = db.prepare("SELECT * FROM email_outbox WHERE id = ?");
+        const claimed: EmailOutboxRecord[] = [];
+
+        for (const candidate of candidates) {
+            const updated = updateStmt.run({ id: candidate.id, now: currentIso });
+            if (updated.changes > 0) {
+                const row = selectStmt.get(candidate.id) as EmailOutboxRecord | undefined;
+                if (row) {
+                    claimed.push(row);
+                }
+            }
+        }
+
+        return claimed;
+    });
+
+    return tx.immediate();
+}
+
+export function recoverStaleSendingEmailOutboxJobs(
+    staleBeforeIso: string | null = null,
+    currentIso: string = nowIso(),
+    env: LocalEnv = process.env,
+): number {
+    const db = getLocalDatabase(env);
+
+    if (staleBeforeIso === null) {
+        const result = db
+            .prepare(`
+                UPDATE email_outbox
+                SET status = 'queued',
+                    next_attempt_at = NULL,
+                    error_message = COALESCE(error_message, 'Recovered interrupted delivery attempt.'),
+                    updated_at = ?
+                WHERE status = 'sending'
+            `)
+            .run(currentIso);
+
+        return result.changes;
+    }
+
+    const result = db
+        .prepare(`
+            UPDATE email_outbox
+            SET status = 'queued',
+                next_attempt_at = NULL,
+                error_message = COALESCE(error_message, 'Recovered stale delivery attempt.'),
+                updated_at = ?
+            WHERE status = 'sending'
+              AND updated_at <= ?
+        `)
+        .run(currentIso, staleBeforeIso);
+
+    return result.changes;
+}
+
+export function getEmailOutboxSummary(
+    env: LocalEnv = process.env,
+): EmailOutboxSummary {
+    const db = getLocalDatabase(env);
+    const rows = db
+        .prepare("SELECT status, COUNT(*) AS count FROM email_outbox GROUP BY status")
+        .all() as Array<{ status: EmailOutboxStatus; count: number }>;
+
+    const summary: EmailOutboxSummary = {
+        queued: 0,
+        sending: 0,
+        sent: 0,
+        failed: 0,
+        total: 0,
+    };
+
+    for (const row of rows) {
+        if (row.status in summary) {
+            summary[row.status] = row.count;
+            summary.total += row.count;
+        }
+    }
+
+    return summary;
 }
 
 export function listExpiredEmailOutboxJobs(

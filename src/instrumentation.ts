@@ -3,7 +3,11 @@ export async function register() {
         process.env.NEXT_RUNTIME === "nodejs"
         && process.env.NEXT_PHASE !== "phase-production-build"
     ) {
-        const { startPeriodicCleanupScheduler } = await import("@/lib/local/cleanup");
+        const [{ startPeriodicCleanupScheduler }, { startEmailOutboxFlusherScheduler }] = await Promise.all([
+            import("@/lib/local/cleanup"),
+            import("@/lib/local/email-outbox"),
+        ]);
         startPeriodicCleanupScheduler();
+        startEmailOutboxFlusherScheduler();
     }
 }
