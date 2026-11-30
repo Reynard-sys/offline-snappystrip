@@ -6,13 +6,15 @@ import { useRouter } from "next/navigation";
 import { SquarePen, Trash2 } from "lucide-react";
 import DefaultButton from "../ui/default-button";
 import MinimalistEditor from "@/components/ui/minimalistEditor";
+import PremadeStripPreview from "@/components/ui/premade-strip-preview";
 import { usePhotoboothSessionStore, type FinalStripConfig } from "@/stores/photobooth-session-store";
 import Image from "next/image";
 import { useAuthUser } from "@/hooks/use-auth-user";
 import { getResponseError, readJsonResponse } from "@/lib/http-client";
 import { getStripSequenceNumber } from "@/lib/strip-name";
+import { resolveOverlayStrip } from "@/lib/resolve-overlay-strip";
 import { savePendingSavedStripUse } from "@/lib/saved-strip-use-flow";
-import { setIntendedEditor } from "@/lib/intended-editor";
+import { setIntendedEditor, type IntendedEditor } from "@/lib/intended-editor";
 import {
     EDITING_ACCOUNT_CUSTOM_STRIP_STORAGE_KEY,
     EDITING_CUSTOM_STRIP_STORAGE_KEY,
@@ -212,6 +214,39 @@ export function SavedStripPreview({
         return () => resizeObserver.disconnect();
     }, [customStrip?.stripPhotoUrl, resolvedPreviewWidth, selectedMode]);
 
+    const overlayStrip = useMemo(
+        () => resolveOverlayStrip(savedStrip.finalStripConfig),
+        [savedStrip.finalStripConfig],
+    );
+
+    if (overlayStrip && !customStrip) {
+        return (
+            <PremadeStripPreview
+                strip={overlayStrip}
+                photos={[]}
+                previewWidth={resolvedPreviewWidth}
+                mdPreviewWidth={resolvedMdPreviewWidth}
+                lgPreviewWidth={resolvedLgPreviewWidth}
+            />
+        );
+    }
+
+    if (!customStrip && savedStrip.finalStripConfig.editorMode === "minimalist") {
+        return (
+            <MinimalistEditor
+                backgroundColor={savedStrip.finalStripConfig.backgroundColor}
+                borderColor={savedStrip.finalStripConfig.borderColor}
+                borderThickness={savedStrip.finalStripConfig.borderThickness}
+                slotShapes={savedStrip.finalStripConfig.slotShapes}
+                previewWidth={resolvedPreviewWidth}
+                mdPreviewWidth={resolvedMdPreviewWidth}
+                lgPreviewWidth={resolvedLgPreviewWidth}
+                stripMode={selectedMode}
+                className="relative"
+            />
+        );
+    }
+
     if (!customStrip?.stripPhotoUrl || !transformedStripPreview) {
         return (
             <p className="px-[calc(10/412*100vw)] text-center font-quicksand text-[calc(11/412*100vw)] font-bold leading-[calc(16/412*100vw)] text-[#8D8D8D]">
@@ -285,7 +320,6 @@ export default function CollectionContainer({
     const [editingStripName, setEditingStripName] = useState("");
     const [isTemporarySaveModalOpen, setIsTemporarySaveModalOpen] = useState(false);
     const [stripToDeleteId, setStripToDeleteId] = useState<string | null>(null);
-    const hasFourSavedStrips = savedStrips.length === 4;
 
     useEffect(() => {
         if (isAuthLoading) return;
@@ -358,10 +392,14 @@ export default function CollectionContainer({
     };
 
     const handleCommitNameEdit = async (stripId: string) => {
+        const previousSavedStrips = savedStrips;
         const nextName = editingStripName.trim();
-        const nextSavedStrips = savedStrips.map((strip, index) =>
+        const targetIndex = savedStrips.findIndex((strip) => strip.id === stripId);
+        const targetStrip = targetIndex >= 0 ? savedStrips[targetIndex] : null;
+        const resolvedName = nextName || (targetStrip ? getStripName(targetStrip, targetIndex) : "Untitled Strip");
+        const nextSavedStrips = savedStrips.map((strip) =>
             strip.id === stripId
-                ? { ...strip, name: nextName || getStripName(strip, index) }
+                ? { ...strip, name: resolvedName }
                 : strip
         );
 
@@ -377,7 +415,7 @@ export default function CollectionContainer({
                         "Content-Type": "application/json",
                     },
                     body: JSON.stringify({
-                        name: nextName || "Untitled Strip",
+                        name: resolvedName,
                     }),
                 });
                 const payload = await readJsonResponse(response);
@@ -386,6 +424,7 @@ export default function CollectionContainer({
                     throw new Error(getResponseError(payload, "Could not rename strip."));
                 }
             } catch (error) {
+                setSavedStrips(previousSavedStrips);
                 setCollectionStatus("error");
                 setCollectionMessage(error instanceof Error ? error.message : "Could not rename strip.");
             }
@@ -393,6 +432,7 @@ export default function CollectionContainer({
     };
 
     const handleDeleteStrip = async (stripId: string) => {
+        const previousSavedStrips = savedStrips;
         const nextSavedStrips = savedStrips.filter((strip) => strip.id !== stripId);
 
         persistSavedStrips(nextSavedStrips);
@@ -412,6 +452,7 @@ export default function CollectionContainer({
 
                 onCollectionChange?.();
             } catch (error) {
+                setSavedStrips(previousSavedStrips);
                 setCollectionStatus("error");
                 setCollectionMessage(error instanceof Error ? error.message : "Could not delete strip.");
             }
@@ -460,7 +501,13 @@ export default function CollectionContainer({
 
     const handleUseStrip = (savedStrip: GuestSavedStrip, index: number) => {
         savePendingSavedStripUse(savedStrip, getStripName(savedStrip, index));
-        setIntendedEditor("uploaded");
+        const editorMode = savedStrip.finalStripConfig.editorMode;
+        const targetEditor: IntendedEditor = editorMode === "minimalist"
+            || editorMode === "premade"
+            || editorMode === "collab"
+            ? editorMode
+            : "uploaded";
+        setIntendedEditor(targetEditor);
         router.push("/use");
     };
 
@@ -494,7 +541,7 @@ export default function CollectionContainer({
                 </p>
             )}
             <div
-                className={`grid lg:flex lg:justify-center w-[calc(360/412*100vw)] md:w-[calc(675/834*100vw)] lg:w-[calc(1138/1440*var(--dw))] grid-cols-2 ${hasFourSavedStrips ? "grid-rows-2" : ""}`}
+                className="grid lg:flex lg:flex-wrap lg:justify-center w-[calc(360/412*100vw)] md:w-[calc(675/834*100vw)] lg:w-[calc(1138/1440*var(--dw))] grid-cols-2"
                 style={{
                     columnGap: COLLECTION_GRID_COLUMN_GAP,
                     rowGap: COLLECTION_GRID_ROW_GAP,

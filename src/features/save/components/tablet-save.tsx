@@ -11,14 +11,19 @@ import {
     type FinalStripConfig,
 } from "@/stores/photobooth-session-store";
 import MinimalistEditor from "@/components/ui/minimalistEditor";
+import PremadeStripPreview from "@/components/ui/premade-strip-preview";
 import NotLoggedInModal from "@/components/ui/not-logged-in-modal";
 import { useAuthUser } from "@/hooks/use-auth-user";
-import { getResponseError, readJsonResponse } from "@/lib/http-client";
 import { getNextStripName } from "@/lib/strip-name";
+import { resolveOverlayStrip } from "@/lib/resolve-overlay-strip";
 import {
     EDITING_ACCOUNT_CUSTOM_STRIP_STORAGE_KEY,
     EDITING_CUSTOM_STRIP_STORAGE_KEY,
 } from "@/lib/custom-strip-upload-flow";
+import {
+    hasSaveableStripConfig,
+    saveStripToLocalCollection,
+} from "../lib/save-strip-helpers";
 
 const GUEST_CUSTOM_STRIPS_STORAGE_KEY = "snapstrip:guest-custom-strips";
 const ACCOUNT_SAVE_AUTH_SNAPSHOT_KEY = "snapstrip:account-save-auth-snapshot";
@@ -126,16 +131,6 @@ const compactSavedStripImage = async (savedCustomStrip: CustomStripConfig | null
     }
 };
 
-const fetchBlobFromUrl = async (url: string) => {
-    const response = await fetch(url);
-
-    if (!response.ok) {
-        throw new Error("Could not read custom design image.");
-    }
-
-    return response.blob();
-};
-
 type AccountSaveAuthSnapshot = {
     version: 1;
     createdAt: number;
@@ -161,7 +156,7 @@ const readAccountSaveAuthSnapshot = () => {
     const canRestoreSnapshot = snapshot.version === 1
         && isFreshSnapshot
         && typeof snapshot.selectedMode === "string"
-        && Boolean(snapshot.finalStripConfig?.customStrip);
+        && Boolean(snapshot.finalStripConfig);
 
     if (!canRestoreSnapshot || !snapshot.finalStripConfig || !snapshot.selectedMode) {
         clearAccountSaveAuthSnapshot();
@@ -178,9 +173,11 @@ const saveAccountSaveAuthSnapshot = async (
     finalStripConfig: FinalStripConfig,
     selectedMode: string,
 ) => {
-    if (!finalStripConfig.customStrip) return;
+    if (!hasSaveableStripConfig(finalStripConfig)) return;
 
-    const compactCustomStrip = await compactSavedStripImage(finalStripConfig.customStrip);
+    const compactCustomStrip = finalStripConfig.customStrip
+        ? await compactSavedStripImage(finalStripConfig.customStrip)
+        : null;
 
     if (compactCustomStrip?.stripPhotoUrl?.startsWith("blob:")) {
         throw new Error("Could not prepare this strip for login. Please try again.");
@@ -220,97 +217,6 @@ const saveAccountSaveAuthSnapshot = async (
     }
 };
 
-const uploadCustomDesignAsset = async (customStrip: CustomStripConfig) => {
-    if (customStrip.stripAssetId) return customStrip.stripAssetId;
-    if (!customStrip.stripPhotoUrl) {
-        throw new Error("Custom design image is missing.");
-    }
-
-    const blob = await fetchBlobFromUrl(customStrip.stripPhotoUrl);
-    const mimeType = blob.type || "image/png";
-    const uploadThroughServer = async (replaceAssetId?: string | null) => {
-        const formData = new FormData();
-
-        formData.append("mediaType", "custom_design");
-        formData.append("mimeType", mimeType);
-        formData.append("source", "custom_design");
-        formData.append("file", blob, "custom-design");
-        if (replaceAssetId) {
-            formData.append("replaceAssetId", replaceAssetId);
-        }
-
-        const response = await fetch("/api/media/upload", {
-            method: "POST",
-            body: formData,
-        });
-        const payload = await readJsonResponse(response);
-
-        if (!response.ok && replaceAssetId && response.status === 404) {
-            return uploadThroughServer();
-        }
-
-        if (!response.ok) {
-            throw new Error(getResponseError(payload, "Could not upload custom design."));
-        }
-
-        if (typeof payload.assetId !== "string") {
-            throw new Error("Custom design upload response was incomplete.");
-        }
-
-        return payload.assetId;
-    };
-    const uploadUrlResponse = await fetch("/api/media/upload-url", {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-            mediaType: "custom_design",
-            mimeType,
-            sizeBytes: blob.size,
-            source: "custom_design",
-        }),
-    });
-    const uploadUrlPayload = await readJsonResponse(uploadUrlResponse);
-
-    if (!uploadUrlResponse.ok) {
-        try {
-            return await uploadThroughServer();
-        } catch (error) {
-            throw new Error(
-                error instanceof Error
-                    ? error.message
-                    : getResponseError(uploadUrlPayload, "Could not prepare custom design upload."),
-            );
-        }
-    }
-
-    if (typeof uploadUrlPayload.assetId !== "string" || typeof uploadUrlPayload.uploadUrl !== "string") {
-        throw new Error("Custom design upload response was incomplete.");
-    }
-
-    try {
-        const uploadResponse = await fetch(uploadUrlPayload.uploadUrl, {
-            method: "PUT",
-            headers: {
-                "Content-Type": mimeType,
-            },
-            body: blob,
-        });
-
-        if (uploadResponse.ok) {
-            return uploadUrlPayload.assetId;
-        }
-    } catch {
-    }
-
-    try {
-        return uploadThroughServer(uploadUrlPayload.assetId);
-    } catch (error) {
-        throw new Error(error instanceof Error ? error.message : "Could not upload custom design.");
-    }
-};
-
 export default function TabletSave() {
     const router = useRouter();
     const finalStripConfig = usePhotoboothSessionStore((state) => state.finalStripConfig);
@@ -328,6 +234,8 @@ export default function TabletSave() {
     const { user, isLoading: isAuthLoading, isAuthConfigured } = useAuthUser();
     const isLoggedIn = Boolean(user);
     const customStrip = finalStripConfig.customStrip;
+    const overlayStrip = useMemo(() => resolveOverlayStrip(finalStripConfig), [finalStripConfig]);
+    const canSaveStrip = hasSaveableStripConfig(finalStripConfig);
     const selectedStripFrame = stripFrameByMode[selectedMode] ?? stripFrameByMode["IG story"];
     const savedSlotPreview = useMemo(() => {
         if (!customStrip) {
@@ -416,7 +324,7 @@ export default function TabletSave() {
 
     useEffect(() => {
         try {
-            if (finalStripConfig.customStrip) {
+            if (canSaveStrip) {
                 return;
             }
 
@@ -427,7 +335,7 @@ export default function TabletSave() {
                 setSelectedMode(snapshot.selectedMode);
                 setFinalStripConfig(snapshot.finalStripConfig);
                 setSaveStatus("saving");
-                setSaveMessage("Saving to your account...");
+                setSaveMessage("Saving to your collection...");
                 setShouldAutoSaveToAccount(true);
             });
         } catch {
@@ -435,7 +343,7 @@ export default function TabletSave() {
         } finally {
             setIsRestoringAccountSnapshot(false);
         }
-    }, [finalStripConfig.customStrip, setFinalStripConfig, setSelectedMode]);
+    }, [canSaveStrip, setFinalStripConfig, setSelectedMode]);
 
     const handleSaveStripClick = () => {
         if (!finalStripConfig.customStrip) {
@@ -448,84 +356,42 @@ export default function TabletSave() {
     };
 
     const handleSaveToAccount = async () => {
-        const customStrip = finalStripConfig.customStrip;
-
-        if (!customStrip) {
+        if (!hasSaveableStripConfig(finalStripConfig)) {
             setSaveStatus("error");
             setSaveMessage("Finalize a custom strip first.");
             return;
         }
 
         setSaveStatus("saving");
-        setSaveMessage("Saving this strip to your account...");
+        setSaveMessage("Saving this strip to your collection...");
 
         try {
             const editingAccountStripId = window.sessionStorage.getItem(
                 EDITING_ACCOUNT_CUSTOM_STRIP_STORAGE_KEY,
             );
-            const customDesignAssetId = await uploadCustomDesignAsset(customStrip);
-            const accountFinalStripConfig = {
-                ...finalStripConfig,
-                customStrip: {
-                    ...customStrip,
-                    stripPhotoUrl: null,
-                    stripAssetId: customDesignAssetId,
-                },
-            };
-            const response = await fetch(
-                editingAccountStripId
-                    ? `/api/collection/${editingAccountStripId}`
-                    : "/api/collection/save",
-                {
-                    method: editingAccountStripId ? "PUT" : "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify({
-                        name: "Strip1",
-                        selectedMode,
-                        editorMode: finalStripConfig.editorMode,
-                        finalStripConfig: accountFinalStripConfig,
-                        customDesignAssetId,
-                    }),
-                },
-            );
-            const payload = await readJsonResponse(response);
-
-            if (!response.ok) {
-                throw new Error(getResponseError(
-                    payload,
-                    editingAccountStripId
-                        ? "Could not update account strip."
-                        : "Could not save to account.",
-                ));
-            }
+            const saved = await saveStripToLocalCollection({
+                editingAccountStripId,
+                finalStripConfig,
+                selectedMode,
+            });
 
             setSaveStatus("saved");
-            setSaveMessage(editingAccountStripId ? "Updated in your account." : "Saved to your account.");
+            setSaveMessage(editingAccountStripId ? "Updated in your collection." : "Saved to your collection.");
             clearAccountSaveAuthSnapshot();
             window.sessionStorage.removeItem(EDITING_CUSTOM_STRIP_STORAGE_KEY);
             window.sessionStorage.removeItem(EDITING_ACCOUNT_CUSTOM_STRIP_STORAGE_KEY);
-            const savedStripId = typeof payload.id === "string" ? payload.id : (editingAccountStripId || "");
-            window.sessionStorage.setItem("LAST_SAVED_STRIP_ID", savedStripId);
-            window.sessionStorage.setItem("LAST_SAVED_STRIP_NAME", "");
+            window.sessionStorage.setItem("LAST_SAVED_STRIP_ID", saved.id);
+            window.sessionStorage.setItem("LAST_SAVED_STRIP_NAME", saved.name);
             router.push("/final");
         } catch (error) {
-            const errorMessage = error instanceof Error ? error.message : "Could not save to account.";
-            const isCollectionFull = /collection is full/i.test(errorMessage);
-
-            if (isCollectionFull) {
-                void handleSaveStrip(true);
-                return;
-            }
-
+            const errorMessage = error instanceof Error ? error.message : "Could not save strip to collection.";
             setSaveStatus("error");
             setSaveMessage(errorMessage);
         }
     };
 
     const handleSaveToAccountClick = async () => {
-        if (!finalStripConfig.customStrip) {
+        if (!hasSaveableStripConfig(finalStripConfig)) {
             setSaveStatus("error");
             setSaveMessage("Finalize a custom strip first.");
             return;
@@ -675,7 +541,7 @@ export default function TabletSave() {
     }, [handleSaveToAccount]);
 
     useEffect(() => {
-        if (shouldAutoSaveToAccount && finalStripConfig.customStrip && !isAuthLoading) {
+        if (shouldAutoSaveToAccount && canSaveStrip && !isAuthLoading) {
             if (isLoggedIn) {
                 // eslint-disable-next-line
                 setShouldAutoSaveToAccount(false);
@@ -690,7 +556,7 @@ export default function TabletSave() {
                 setSaveMessage("Please log in to save to your account.");
             }
         }
-    }, [shouldAutoSaveToAccount, finalStripConfig.customStrip, isAuthLoading, isLoggedIn]);
+    }, [shouldAutoSaveToAccount, canSaveStrip, isAuthLoading, isLoggedIn]);
 
     return (
         <>
@@ -754,6 +620,30 @@ export default function TabletSave() {
                                     slotFrameRotations={savedSlotPreview.slotFrameRotations}
                                     mdPreviewWidth={selectedStripFrame.previewWidth}
                                     className="relative z-10"
+                                />
+                            </div>
+                        ) : overlayStrip && !customStrip ? (
+                            <div className="self-center">
+                                <PremadeStripPreview
+                                    strip={overlayStrip}
+                                    photos={[]}
+                                    previewWidth={selectedStripFrame.previewWidth}
+                                    mdPreviewWidth={selectedStripFrame.previewWidth}
+                                    lgPreviewWidth={selectedStripFrame.previewWidth}
+                                />
+                            </div>
+                        ) : canSaveStrip && finalStripConfig.editorMode === "minimalist" ? (
+                            <div className="self-center">
+                                <MinimalistEditor
+                                    backgroundColor={finalStripConfig.backgroundColor}
+                                    borderColor={finalStripConfig.borderColor}
+                                    borderThickness={finalStripConfig.borderThickness}
+                                    slotShapes={finalStripConfig.slotShapes}
+                                    previewWidth={selectedStripFrame.previewWidth}
+                                    mdPreviewWidth={selectedStripFrame.previewWidth}
+                                    lgPreviewWidth={selectedStripFrame.previewWidth}
+                                    stripMode={selectedMode}
+                                    className="relative"
                                 />
                             </div>
                         ) : (

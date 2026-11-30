@@ -17,8 +17,10 @@ import { revokeObjectUrl } from "@/lib/object-url";
 import { getStripSequenceNumber } from "@/lib/strip-name";
 import { useAuthUser } from "@/hooks/use-auth-user";
 import MinimalistEditor from "@/components/ui/minimalistEditor";
+import PremadeStripPreview from "@/components/ui/premade-strip-preview";
 import Image from "next/image";
 import DefaultButton from "@/components/ui/default-button";
+import { resolveOverlayStrip } from "@/lib/resolve-overlay-strip";
 import {
     getAccountSavedStrips,
     getGuestSavedStrips,
@@ -340,6 +342,39 @@ function SavedUploadedStripPreview({
         return () => resizeObserver.disconnect();
     }, [customStrip?.stripPhotoUrl, selectedMode]);
 
+    const overlayStrip = useMemo(
+        () => resolveOverlayStrip(savedStrip.finalStripConfig),
+        [savedStrip.finalStripConfig],
+    );
+
+    if (overlayStrip && !customStrip) {
+        return (
+            <PremadeStripPreview
+                strip={overlayStrip}
+                photos={[]}
+                previewWidth={selectedStripFrame.previewWidth}
+                mdPreviewWidth={selectedStripFrame.mdPreviewWidth}
+                lgPreviewWidth={selectedStripFrame.lgPreviewWidth}
+            />
+        );
+    }
+
+    if (!customStrip && savedStrip.finalStripConfig.editorMode === "minimalist") {
+        return (
+            <MinimalistEditor
+                backgroundColor={savedStrip.finalStripConfig.backgroundColor}
+                borderColor={savedStrip.finalStripConfig.borderColor}
+                borderThickness={savedStrip.finalStripConfig.borderThickness}
+                slotShapes={savedStrip.finalStripConfig.slotShapes}
+                previewWidth={selectedStripFrame.previewWidth}
+                mdPreviewWidth={selectedStripFrame.mdPreviewWidth}
+                lgPreviewWidth={selectedStripFrame.lgPreviewWidth}
+                stripMode={selectedMode}
+                className="relative"
+            />
+        );
+    }
+
     if (!customStrip?.stripPhotoUrl || !transformedStripPreview) return null;
 
     return (
@@ -625,6 +660,16 @@ export default function EditUploadedView() {
             setFinalStripConfig({
                 ...selectedSavedStrip.finalStripConfig,
                 editorMode: "custom",
+                selectedFilter,
+            });
+            clearPendingSavedStripUse();
+
+            return;
+        }
+
+        if (selectedSavedStrip?.finalStripConfig) {
+            setFinalStripConfig({
+                ...selectedSavedStrip.finalStripConfig,
                 selectedFilter,
             });
             clearPendingSavedStripUse();

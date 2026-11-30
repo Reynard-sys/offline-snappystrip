@@ -1,24 +1,24 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
 import { jsonError } from "@/lib/backend/http";
-import { getR2ObjectBuffer } from "@/lib/backend/r2";
-import { getSupabaseAdmin } from "@/lib/backend/supabase-admin";
+import {
+    createLocalMediaResponse,
+    resolveLocalCollectionAsset,
+} from "@/lib/local";
 import { getCurrentUser } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
-type MediaAsset = {
-    id: string;
-    owner_id: string | null;
-    bucket: string;
-    object_key: string;
-    media_type: string;
-    mime_type: string;
-    deleted_at: string | null;
+type CollectionAssetContext = {
+    params: Promise<{
+        assetId: string;
+    }>;
 };
 
-export async function GET(
-    _request: NextRequest,
-    context: { params: Promise<{ assetId: string }> },
+async function handleCollectionAssetRequest(
+    request: NextRequest,
+    context: CollectionAssetContext,
+    method: "GET" | "HEAD",
 ) {
     const { user } = await getCurrentUser();
 
@@ -28,39 +28,30 @@ export async function GET(
 
     const { assetId } = await context.params;
 
-    if (!assetId) {
-        return jsonError("Collection asset id is required.");
-    }
-
-    const supabase = getSupabaseAdmin();
-    const { data: asset, error } = await supabase
-        .from("media_assets")
-        .select("id, owner_id, bucket, object_key, media_type, mime_type, deleted_at")
-        .eq("id", assetId)
-        .eq("owner_id", user.id)
-        .eq("media_type", "custom_design")
-        .maybeSingle<MediaAsset>();
-
-    if (error) {
-        return jsonError("Could not load collection asset.", 500, error.message);
-    }
-
-    if (!asset || asset.deleted_at) {
-        return jsonError("Collection asset was not found.", 404);
+    if (!assetId?.trim()) {
+        return jsonError("Collection asset id is required.", 400);
     }
 
     try {
-        const body = await getR2ObjectBuffer({
-            bucket: asset.bucket,
-            objectKey: asset.object_key,
+        const resolved = await resolveLocalCollectionAsset({
+            assetId,
+            ownerId: user.id,
         });
 
-        return new NextResponse(body, {
-            headers: {
-                "Content-Type": asset.mime_type || "image/png",
-                "Content-Length": String(body.byteLength),
-                "Cache-Control": "private, max-age=300",
-            },
+        if (!resolved) {
+            return jsonError("Collection asset was not found.", 404);
+        }
+
+        const { asset, fileStat } = resolved;
+
+        return await createLocalMediaResponse({
+            request,
+            bucket: asset.bucket,
+            objectKey: asset.object_key,
+            mimeType: asset.mime_type || "image/png",
+            fileStat,
+            disposition: "inline",
+            method,
         });
     } catch (assetError) {
         return jsonError(
@@ -69,4 +60,12 @@ export async function GET(
             assetError instanceof Error ? assetError.message : undefined,
         );
     }
+}
+
+export async function GET(request: NextRequest, context: CollectionAssetContext) {
+    return handleCollectionAssetRequest(request, context, "GET");
+}
+
+export async function HEAD(request: NextRequest, context: CollectionAssetContext) {
+    return handleCollectionAssetRequest(request, context, "HEAD");
 }

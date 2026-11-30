@@ -6,7 +6,7 @@ import ResponsiveNavbar from "@/components/ui/responsive-navbar";
 import PageBackground from "@/components/ui/page-background";
 import { usePhotoboothSessionStore } from "@/stores/photobooth-session-store";
 import { readPendingSavedStripUse } from "@/lib/saved-strip-use-flow";
-import { setIntendedEditor } from "@/lib/intended-editor";
+import { setIntendedEditor, type IntendedEditor } from "@/lib/intended-editor";
 import MobileUse from "./mobile-use";
 import TabletUse from "./tablet-use";
 import DesktopUse from "./desktop-use";
@@ -18,7 +18,9 @@ export default function UseView() {
     const router = useRouter();
     const {
         clearCapturedPhotos,
+        setFinalStripConfig,
         setRetakePhotoIndex,
+        setSelectedFilter,
         setSessionSettings,
     } = usePhotoboothSessionStore();
 
@@ -41,7 +43,23 @@ export default function UseView() {
             selectedMode: pendingSavedStripUse.selectedMode,
             videoEnabled: false,
         });
-        setIntendedEditor("uploaded");
+
+        const savedConfig = pendingSavedStripUse.finalStripConfig;
+        const editorMode = savedConfig?.editorMode;
+        const targetEditor: IntendedEditor = editorMode === "minimalist"
+            || editorMode === "premade"
+            || editorMode === "collab"
+            ? editorMode
+            : "uploaded";
+
+        if (savedConfig) {
+            setFinalStripConfig(savedConfig);
+            if (typeof savedConfig.selectedFilter === "string") {
+                setSelectedFilter(savedConfig.selectedFilter);
+            }
+        }
+
+        setIntendedEditor(targetEditor);
 
         if (photoSource === "photobooth") {
             window.sessionStorage.setItem(PHOTOBOOTH_BACK_ROUTE_STORAGE_KEY, "/use");

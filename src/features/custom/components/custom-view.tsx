@@ -14,7 +14,6 @@ import {
 } from "@/components/ui/collection-container";
 import { useAuthUser } from "@/hooks/use-auth-user";
 import NotLoggedInModal from "@/components/ui/not-logged-in-modal";
-import StripUploadLimitModal from "@/components/ui/strip-upload-limit-modal";
 import {
     resetCustomStripUploadAccess,
     startCustomStripUploadFlow,
@@ -44,7 +43,6 @@ export default function CustomView() {
     const [savedStrips, setSavedStrips] = useState<GuestSavedStrip[]>([]);
     const [savedStripsStatus, setSavedStripsStatus] = useState<"idle" | "loading" | "error">("loading");
     const [isNotLoggedInModalOpen, setIsNotLoggedInModalOpen] = useState(false);
-    const [isUploadLimitModalOpen, setIsUploadLimitModalOpen] = useState(false);
 
     const { user, isLoading: isAuthLoading } = useAuthUser();
     const isLoggedIn = Boolean(user);
@@ -101,32 +99,25 @@ export default function CustomView() {
         };
     }, [isAuthLoading, isLoggedIn]);
 
-    const mobileCollectionPreviewScale = savedStrips.length === 4
+    const previewSavedStrips = savedStrips.slice(0, 4);
+
+    const mobileCollectionPreviewScale = previewSavedStrips.length === 4
         ? 0.66
-        : savedStrips.length === 3
+        : previewSavedStrips.length === 3
             ? 0.85
             : 1;
-    const mobileHasFourSavedStrips = savedStrips.length === 4;
+    const mobileHasFourSavedStrips = previewSavedStrips.length === 4;
 
-    const tabletCollectionPreviewScale = savedStrips.length === 4
+    const tabletCollectionPreviewScale = previewSavedStrips.length === 4
         ? 0.5
-        : savedStrips.length === 3
+        : previewSavedStrips.length === 3
             ? 0.94
             : 1;
-    const tabletHasFourSavedStrips = savedStrips.length === 4;
+    const tabletHasFourSavedStrips = previewSavedStrips.length === 4;
 
-    const desktopCollectionPreviewScale = savedStrips.length === 3 ? 0.94 : 1;
+    const desktopCollectionPreviewScale = previewSavedStrips.length === 3 ? 0.94 : 1;
 
-    const uploadLimit = isLoggedIn ? 4 : 2;
-    const isUploadLimitReached = savedStrips.length >= uploadLimit;
-
-    const handleUploadClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
-        if (isUploadLimitReached) {
-            event.preventDefault();
-            setIsUploadLimitModalOpen(true);
-            return;
-        }
-
+    const handleUploadClick = () => {
         startCustomStripUploadFlow(user?.id ?? null);
     };
 
@@ -227,7 +218,7 @@ export default function CustomView() {
                                         className="w-[calc(18/412*100vw)] h-auto text-[#8D8D8D]"
                                     />
                                     <h2 className="text-[#8D8D8D] font-quicksand font-bold text-[calc(12/412*100vw)] leading-[calc(16/412*100vw)] tracking-tight text-center">
-                                        {isLoggedIn ? "Maximum upload: 4" : "Maximum upload: 2"}
+                                        Unlimited local collection
                                     </h2>
                                 </div>
                                 <div className="flex flex-col gap-[calc(12/412*100vw)] justify-start items-start w-[calc(360/412*100vw)]">
@@ -241,7 +232,7 @@ export default function CustomView() {
                                                 : "flex min-h-0 w-full flex-1 items-center justify-center gap-[calc(24/412*100vw)] overflow-hidden"
                                             }
                                         >
-                                            {savedStrips.map((savedStrip) => (
+                                            {previewSavedStrips.map((savedStrip) => (
                                                 <SavedStripPreview
                                                     key={savedStrip.id}
                                                     savedStrip={savedStrip}
@@ -424,7 +415,7 @@ export default function CustomView() {
                                         className="w-[calc(18/834*100vw)] h-auto text-[#8D8D8D]"
                                     />
                                     <h2 className="text-[#8D8D8D] font-quicksand font-bold text-[calc(12/834*100vw)] leading-[calc(16/834*100vw)] tracking-tight text-center">
-                                        {isLoggedIn ? "Maximum upload: 4" : "Maximum upload: 2"}
+                                        Unlimited local collection
                                     </h2>
                                 </div>
                                 <div className="flex flex-col gap-[calc(12/834*100vw)] justify-start items-start w-[calc(675/834*100vw)]">
@@ -438,7 +429,7 @@ export default function CustomView() {
                                                 : "flex min-h-0 w-full flex-1 items-center justify-center gap-[calc(24/834*100vw)] overflow-hidden"
                                             }
                                         >
-                                            {savedStrips.map((savedStrip) => (
+                                            {previewSavedStrips.map((savedStrip) => (
                                                 <SavedStripPreview
                                                     key={savedStrip.id}
                                                     savedStrip={savedStrip}
@@ -624,7 +615,7 @@ export default function CustomView() {
                                         className="w-[calc(18/1440*var(--dw))] h-auto text-[#8D8D8D]"
                                     />
                                     <h2 className="text-[#8D8D8D] font-quicksand font-bold text-[calc(16/1440*var(--dw))] leading-[calc(16/1440*var(--dw))] tracking-tight text-center">
-                                        {isLoggedIn ? "Maximum upload: 4" : "Maximum upload: 2"}
+                                        Unlimited local collection
                                     </h2>
                                 </div>
                                 <div className="flex flex-col gap-[calc(12/1440*var(--dw))] justify-start items-start w-[calc(1142/1440*var(--dw))] mt-[calc(14/1440*var(--dw))]">
@@ -633,7 +624,7 @@ export default function CustomView() {
                                     </h3>
                                     <div className="flex h-[calc(509/1440*var(--dw))] w-[calc(1142/1440*var(--dw))] flex-col items-center rounded-[calc(8/1440*var(--dw))] bg-white p-[calc(52/1440*var(--dw))] outline outline-[#3D3538]">
                                         <div className="flex min-h-0 w-full flex-1 items-start justify-center gap-[calc(80/1440*var(--dw))] overflow-hidden">
-                                            {savedStrips.map((savedStrip) => (
+                                            {previewSavedStrips.map((savedStrip) => (
                                                 <SavedStripPreview
                                                     key={savedStrip.id}
                                                     savedStrip={savedStrip}
@@ -734,16 +725,6 @@ export default function CustomView() {
                 </section>
             </main>
 
-            {isUploadLimitModalOpen && (
-                <StripUploadLimitModal
-                    isLoggedIn={isLoggedIn}
-                    onClose={() => setIsUploadLimitModalOpen(false)}
-                    onLogIn={() => {
-                        setIsUploadLimitModalOpen(false);
-                        setIsNotLoggedInModalOpen(true);
-                    }}
-                />
-            )}
             {isNotLoggedInModalOpen && !isLoggedIn && (
                 <NotLoggedInModal
                     mobileOnly={false}
