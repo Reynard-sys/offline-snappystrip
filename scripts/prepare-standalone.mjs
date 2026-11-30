@@ -24,3 +24,12 @@ if (fs.existsSync(publicSrc)) {
   fs.rmSync(publicDest, { recursive: true, force: true });
   fs.cpSync(publicSrc, publicDest, { recursive: true });
 }
+
+// Next.js file tracing can miss dynamically resolved native prebuild binaries in better-sqlite3.
+const sqlitePrebuildsSrc = path.join(projectRoot, "node_modules", "better-sqlite3", "prebuilds");
+const sqliteStandaloneDir = path.join(standaloneDir, "node_modules", "better-sqlite3");
+if (fs.existsSync(sqlitePrebuildsSrc) && fs.existsSync(sqliteStandaloneDir)) {
+  const sqlitePrebuildsDest = path.join(sqliteStandaloneDir, "prebuilds");
+  fs.rmSync(sqlitePrebuildsDest, { recursive: true, force: true });
+  fs.cpSync(sqlitePrebuildsSrc, sqlitePrebuildsDest, { recursive: true });
+}

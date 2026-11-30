@@ -867,7 +867,8 @@ export function getEmailOutboxStatusSnapshot(
     return {
         summary: getEmailOutboxSummary(env),
         smtp: getSmtpConfigSummary(env),
-        flusherRunning: isEmailOutboxFlusherSchedulerRunning(),
+        flusherRunning: isEmailOutboxFlusherSchedulerRunning()
+            || env.SNAPPYSTRIP_ELECTRON_MANAGED_SCHEDULERS === "1",
         lastFlushResult: globalForOutbox.__snappystripOutboxFlusherScheduler?.lastResult ?? null,
     };
 }
