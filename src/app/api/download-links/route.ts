@@ -5,22 +5,23 @@ import {
     TEMP_IMAGE_TTL_HOURS,
     TEMP_VIDEO_TTL_HOURS,
 } from "@/lib/backend/constants";
-import { addHours, getAppBaseUrl, isExpired, jsonError, minIsoDate } from "@/lib/backend/http";
+import { addHours, isExpired, jsonError, minIsoDate } from "@/lib/backend/http";
 import { createDownloadLinkSchema } from "@/lib/backend/schemas";
-import { getSupabaseAdmin } from "@/lib/backend/supabase-admin";
 import { createRawDownloadToken, hashDownloadToken } from "@/lib/backend/tokens";
+import {
+    countRecentDownloadLinksForAsset,
+    createDownloadLink,
+    extendMediaAssetExpiryIfActive,
+    getLocalLanBaseUrl,
+    getMediaAssetById,
+    mediaFileExists,
+    type MediaAssetType,
+    NoLocalLanNetworkError,
+} from "@/lib/local";
 
 export const runtime = "nodejs";
 
-type MediaAsset = {
-    id: string;
-    owner_id: string | null;
-    media_type: "final_image" | "video" | "custom_design";
-    expires_at: string | null;
-    deleted_at: string | null;
-};
-
-function getFallbackLinkExpiry(mediaType: MediaAsset["media_type"]) {
+function getFallbackLinkExpiry(mediaType: MediaAssetType) {
     const now = new Date();
 
     if (mediaType === "video") return addHours(now, TEMP_VIDEO_TTL_HOURS).toISOString();
@@ -29,26 +30,8 @@ function getFallbackLinkExpiry(mediaType: MediaAsset["media_type"]) {
     return addHours(now, PERSISTENT_DOWNLOAD_LINK_TTL_HOURS).toISOString();
 }
 
-function getMissingDownloadLinkConfig() {
-    return [
-        "NEXT_PUBLIC_SUPABASE_URL",
-        "SUPABASE_SERVICE_ROLE_KEY",
-        "DOWNLOAD_TOKEN_SECRET",
-    ].filter((key) => !process.env[key]);
-}
-
 export async function POST(request: NextRequest) {
     try {
-        const missingConfig = getMissingDownloadLinkConfig();
-
-        if (missingConfig.length > 0) {
-            return jsonError(
-                "Download link backend is not configured.",
-                500,
-                `Missing ${missingConfig.join(", ")}.`,
-            );
-        }
-
         let body: unknown;
 
         try {
@@ -63,17 +46,8 @@ export async function POST(request: NextRequest) {
             return jsonError("Invalid download link request.", 400, parsed.error.flatten());
         }
 
-        const supabase = getSupabaseAdmin();
         const isQrLink = parsed.data.purpose === "qr";
-        const { data: asset, error: assetError } = await supabase
-            .from("media_assets")
-            .select("id, owner_id, media_type, expires_at, deleted_at")
-            .eq("id", parsed.data.assetId)
-            .maybeSingle<MediaAsset>();
-
-        if (assetError) {
-            return jsonError("Could not load media asset.", 500, assetError.message);
-        }
+        const asset = getMediaAssetById(parsed.data.assetId);
 
         if (!asset || asset.deleted_at || (!isQrLink && isExpired(asset.expires_at))) {
             return jsonError("This media asset is not available.", 404);
@@ -83,21 +57,44 @@ export async function POST(request: NextRequest) {
             return jsonError("Custom design source files cannot be shared as public downloads.");
         }
 
+        const hasFileOnDisk = await mediaFileExists({
+            bucket: asset.bucket,
+            objectKey: asset.object_key,
+        });
+
+        if (!hasFileOnDisk) {
+            return jsonError("This media asset is not available.", 404);
+        }
+
         if (!isQrLink) {
             const linkWindowStart = addHours(new Date(), -1).toISOString();
-            const { count: recentLinkCount, error: recentLinkError } = await supabase
-                .from("download_links")
-                .select("id", { count: "exact", head: true })
-                .eq("asset_id", asset.id)
-                .gte("created_at", linkWindowStart);
+            const recentLinkCount = countRecentDownloadLinksForAsset(asset.id, linkWindowStart);
 
-            if (recentLinkError) {
-                return jsonError("Could not check download link limit.", 500, recentLinkError.message);
-            }
-
-            if ((recentLinkCount ?? 0) >= MAX_DOWNLOAD_LINKS_PER_ASSET_PER_HOUR) {
+            if (recentLinkCount >= MAX_DOWNLOAD_LINKS_PER_ASSET_PER_HOUR) {
                 return jsonError("This download session created too many links. Try again later.", 429);
             }
+        }
+
+        let lanBaseUrl: string;
+
+        try {
+            lanBaseUrl = getLocalLanBaseUrl(request);
+        } catch (error) {
+            if (error instanceof NoLocalLanNetworkError) {
+                return NextResponse.json(
+                    {
+                        error: error.message,
+                        code: "NO_LAN_NETWORK",
+                    },
+                    {
+                        status: 503,
+                        headers: {
+                            "Cache-Control": "no-store",
+                        },
+                    },
+                );
+            }
+            throw error;
         }
 
         const rawToken = createRawDownloadToken();
@@ -116,41 +113,32 @@ export async function POST(request: NextRequest) {
             && new Date(asset.expires_at).getTime() < new Date(expiresAt).getTime();
 
         if (shouldExtendAssetExpiry) {
-            const { data: extendedAsset, error: extendAssetError } = await supabase
-                .from("media_assets")
-                .update({ expires_at: expiresAt })
-                .eq("id", asset.id)
-                .is("deleted_at", null)
-                .select("id")
-                .maybeSingle<{ id: string }>();
+            const extended = extendMediaAssetExpiryIfActive(asset.id, expiresAt);
 
-            if (extendAssetError) {
-                return jsonError("Could not start the QR download window.", 500, extendAssetError.message);
-            }
-
-            if (!extendedAsset) {
+            if (!extended) {
                 return jsonError("This media asset is not available.", 404);
             }
         }
 
-        const { error: linkError } = await supabase
-            .from("download_links")
-            .insert({
-                asset_id: asset.id,
-                owner_id: asset.owner_id,
-                token_hash: tokenHash,
-                purpose: parsed.data.purpose,
-                expires_at: expiresAt,
-            });
-
-        if (linkError) {
-            return jsonError("Could not create download link.", 500, linkError.message);
-        }
-
-        return NextResponse.json({
-            url: `${getAppBaseUrl()}/d/${rawToken}`,
+        createDownloadLink({
+            assetId: asset.id,
+            ownerId: asset.owner_id,
+            tokenHash,
+            purpose: parsed.data.purpose,
             expiresAt,
         });
+
+        return NextResponse.json(
+            {
+                url: `${lanBaseUrl}/d/${rawToken}`,
+                expiresAt,
+            },
+            {
+                headers: {
+                    "Cache-Control": "no-store",
+                },
+            },
+        );
     } catch (error) {
         return jsonError(
             "Could not create download link.",

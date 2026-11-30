@@ -37,8 +37,8 @@ registerHooks({
             };
         }
 
-        if (specifier === "next/headers") {
-            return nextResolve("next/headers.js", context);
+        if (specifier === "next/headers" || specifier === "next/server" || specifier === "next/navigation") {
+            return nextResolve(`${specifier}.js`, context);
         }
 
         if (specifier.startsWith("@/")) {
