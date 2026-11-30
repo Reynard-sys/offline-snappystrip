@@ -9,3 +9,4 @@ export * from "./media-upload";
 export * from "./media-response";
 export * from "./collection";
 export * from "./email-outbox";
+export * from "./event-backup";

@@ -36,6 +36,7 @@ import {
     resolveLocalServerPort,
     statMediaFile,
     updateMediaAsset,
+    waitForPendingEventBackups,
     writeMediaFile,
 } from "@/lib/local";
 import { createCombinedQrDownloadUrl, getEarliestQrExpiration } from "@/lib/qr-download-link";
@@ -63,7 +64,7 @@ async function withIsolatedOfflineEnv(
 ): Promise<void> {
     const savedEnv: Record<string, string | undefined> = {};
 
-    for (const key of [...CLOUD_ENV_KEYS, "SNAPPYSTRIP_DATA_DIR", "SNAPPYSTRIP_DB_PATH"]) {
+    for (const key of [...CLOUD_ENV_KEYS, "SNAPPYSTRIP_DATA_DIR", "SNAPPYSTRIP_DB_PATH", "SNAPPYSTRIP_EVENT_BACKUP_DIR"]) {
         savedEnv[key] = process.env[key];
     }
 
@@ -75,11 +76,13 @@ async function withIsolatedOfflineEnv(
         }
         delete process.env.SNAPPYSTRIP_DB_PATH;
         process.env.SNAPPYSTRIP_DATA_DIR = rootDir;
+        process.env.SNAPPYSTRIP_EVENT_BACKUP_DIR = path.join(rootDir, "event-backup");
         process.env.SNAPPYSTRIP_LAN_IP = "192.168.50.25";
         closeLocalDatabase();
 
         await fn({ rootDir });
     } finally {
+        await waitForPendingEventBackups();
         closeLocalDatabase();
 
         for (const [key, value] of Object.entries(savedEnv)) {

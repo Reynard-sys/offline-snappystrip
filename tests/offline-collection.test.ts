@@ -51,7 +51,7 @@ async function withIsolatedOfflineEnv(
 ): Promise<void> {
     const savedEnv: Record<string, string | undefined> = {};
 
-    for (const key of [...CLOUD_ENV_KEYS, "SNAPPYSTRIP_DATA_DIR", "SNAPPYSTRIP_DB_PATH"]) {
+    for (const key of [...CLOUD_ENV_KEYS, "SNAPPYSTRIP_DATA_DIR", "SNAPPYSTRIP_DB_PATH", "SNAPPYSTRIP_EVENT_BACKUP_DIR"]) {
         savedEnv[key] = process.env[key];
     }
 
@@ -63,6 +63,7 @@ async function withIsolatedOfflineEnv(
         }
         delete process.env.SNAPPYSTRIP_DB_PATH;
         process.env.SNAPPYSTRIP_DATA_DIR = rootDir;
+        process.env.SNAPPYSTRIP_EVENT_BACKUP_DIR = path.join(rootDir, "event-backup");
         closeLocalDatabase();
 
         await fn({ rootDir });

@@ -157,4 +157,40 @@ CREATE INDEX IF NOT EXISTS email_outbox_status_next_attempt_idx
     ON email_outbox (status, next_attempt_at, created_at ASC);
 `,
     },
+    {
+        version: 3,
+        name: "003_event_backup_archive",
+        sql: `
+CREATE TABLE IF NOT EXISTS event_backup_records (
+    id TEXT PRIMARY KEY,
+    asset_id TEXT NULL REFERENCES media_assets(id) ON DELETE SET NULL,
+    media_type TEXT NOT NULL CHECK (media_type IN ('final_image', 'video')),
+    mime_type TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    dedupe_key TEXT NULL,
+    source_updated_at TEXT NULL,
+    destination_dir TEXT NOT NULL,
+    event_date TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    backup_path TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL DEFAULT 0 CHECK (size_bytes >= 0),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS event_backup_records_content_unique_idx
+    ON event_backup_records (destination_dir, event_date, media_type, content_hash);
+
+CREATE INDEX IF NOT EXISTS event_backup_records_dedupe_key_idx
+    ON event_backup_records (destination_dir, event_date, media_type, dedupe_key)
+    WHERE dedupe_key IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS event_backup_records_asset_id_idx
+    ON event_backup_records (asset_id)
+    WHERE asset_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS event_backup_records_event_date_idx
+    ON event_backup_records (event_date, created_at DESC);
+`,
+    },
 ];

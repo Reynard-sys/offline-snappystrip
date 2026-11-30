@@ -14,9 +14,11 @@ import {
     extendMediaAssetExpiryIfActive,
     getLocalLanBaseUrl,
     getMediaAssetById,
+    isArchivableMediaType,
     mediaFileExists,
     type MediaAssetType,
     NoLocalLanNetworkError,
+    scheduleEventBackupForMediaAsset,
 } from "@/lib/local";
 
 export const runtime = "nodejs";
@@ -127,6 +129,10 @@ export async function POST(request: NextRequest) {
             purpose: parsed.data.purpose,
             expiresAt,
         });
+
+        if (isArchivableMediaType(asset.media_type)) {
+            scheduleEventBackupForMediaAsset(asset);
+        }
 
         return NextResponse.json(
             {

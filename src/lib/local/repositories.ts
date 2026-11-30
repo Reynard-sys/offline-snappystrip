@@ -105,6 +105,32 @@ export type AppSettingRecord = {
     updated_at: string;
 };
 
+export type EventBackupMediaType = "final_image" | "video";
+
+export type EventBackupRecord = {
+    id: string;
+    asset_id: string | null;
+    media_type: EventBackupMediaType;
+    mime_type: string;
+    content_hash: string;
+    dedupe_key: string | null;
+    source_updated_at: string | null;
+    destination_dir: string;
+    event_date: string;
+    filename: string;
+    backup_path: string;
+    size_bytes: number;
+    created_at: string;
+    updated_at: string;
+};
+
+export type EventBackupCountSummary = {
+    total: number;
+    images: number;
+    videos: number;
+    totalBytes: number;
+};
+
 function nowIso(now: Date = new Date()): string {
     return now.toISOString();
 }
@@ -1278,4 +1304,377 @@ export function pruneOldRateLimitEvents(
         .prepare("DELETE FROM security_rate_limit_events WHERE created_at < ?")
         .run(olderThanIso);
     return result.changes;
+}
+
+// ============================================================================
+// Event Backup Records
+// ============================================================================
+
+export type UpsertEventBackupRecordInput = {
+    id?: string;
+    assetId?: string | null;
+    mediaType: EventBackupMediaType;
+    mimeType: string;
+    contentHash: string;
+    dedupeKey?: string | null;
+    sourceUpdatedAt?: string | null;
+    destinationDir: string;
+    eventDate: string;
+    filename: string;
+    backupPath: string;
+    sizeBytes: number;
+    replaceMissingRecordId?: string | null;
+    createdAt?: string;
+};
+
+export function findEventBackupByContentHash(
+    {
+        destinationDir,
+        eventDate,
+        mediaType,
+        contentHash,
+    }: {
+        destinationDir: string;
+        eventDate: string;
+        mediaType: EventBackupMediaType;
+        contentHash: string;
+    },
+    env: LocalEnv = process.env,
+): EventBackupRecord | null {
+    const db = getLocalDatabase(env);
+    const row = db
+        .prepare(`
+            SELECT * FROM event_backup_records
+            WHERE destination_dir = ?
+              AND event_date = ?
+              AND media_type = ?
+              AND content_hash = ?
+            LIMIT 1
+        `)
+        .get(destinationDir, eventDate, mediaType, contentHash) as EventBackupRecord | undefined;
+
+    return row ?? null;
+}
+
+export function findEventBackupByDedupeKey(
+    {
+        destinationDir,
+        eventDate,
+        mediaType,
+        dedupeKey,
+    }: {
+        destinationDir: string;
+        eventDate: string;
+        mediaType?: EventBackupMediaType;
+        dedupeKey: string;
+    },
+    env: LocalEnv = process.env,
+): EventBackupRecord | null {
+    const db = getLocalDatabase(env);
+
+    if (mediaType) {
+        const row = db
+            .prepare(`
+                SELECT * FROM event_backup_records
+                WHERE destination_dir = ?
+                  AND event_date = ?
+                  AND media_type = ?
+                  AND dedupe_key = ?
+                ORDER BY updated_at DESC
+                LIMIT 1
+            `)
+            .get(destinationDir, eventDate, mediaType, dedupeKey) as EventBackupRecord | undefined;
+
+        return row ?? null;
+    }
+
+    const row = db
+        .prepare(`
+            SELECT * FROM event_backup_records
+            WHERE destination_dir = ?
+              AND event_date = ?
+              AND dedupe_key = ?
+            ORDER BY updated_at DESC
+            LIMIT 1
+        `)
+        .get(destinationDir, eventDate, dedupeKey) as EventBackupRecord | undefined;
+
+    return row ?? null;
+}
+
+export function findEventBackupByAssetVersion(
+    {
+        assetId,
+        destinationDir,
+        eventDate,
+        mediaType,
+        sourceUpdatedAt,
+    }: {
+        assetId: string;
+        destinationDir: string;
+        eventDate: string;
+        mediaType: EventBackupMediaType;
+        sourceUpdatedAt: string;
+    },
+    env: LocalEnv = process.env,
+): EventBackupRecord | null {
+    const db = getLocalDatabase(env);
+    const row = db
+        .prepare(`
+            SELECT * FROM event_backup_records
+            WHERE asset_id = ?
+              AND destination_dir = ?
+              AND event_date = ?
+              AND media_type = ?
+              AND source_updated_at = ?
+            ORDER BY updated_at DESC
+            LIMIT 1
+        `)
+        .get(assetId, destinationDir, eventDate, mediaType, sourceUpdatedAt) as EventBackupRecord | undefined;
+
+    return row ?? null;
+}
+
+export function recordEventBackup(
+    input: UpsertEventBackupRecordInput,
+    env: LocalEnv = process.env,
+): { record: EventBackupRecord; inserted: boolean; conflict: boolean } {
+    const db = getLocalDatabase(env);
+    const id = input.id ?? crypto.randomUUID();
+    const timestamp = input.createdAt ?? nowIso();
+
+    const tx = db.transaction((): { record: EventBackupRecord; inserted: boolean; conflict: boolean } => {
+        const existing = db
+            .prepare(`
+                SELECT * FROM event_backup_records
+                WHERE destination_dir = ?
+                  AND event_date = ?
+                  AND media_type = ?
+                  AND content_hash = ?
+                LIMIT 1
+            `)
+            .get(
+                input.destinationDir,
+                input.eventDate,
+                input.mediaType,
+                input.contentHash,
+            ) as EventBackupRecord | undefined;
+
+        if (existing) {
+            const isRecoveringMissingFile = Boolean(
+                input.replaceMissingRecordId && existing.id === input.replaceMissingRecordId,
+            );
+
+            if (isRecoveringMissingFile) {
+                db.prepare(`
+                    UPDATE event_backup_records
+                    SET asset_id = COALESCE(@asset_id, asset_id),
+                        dedupe_key = COALESCE(@dedupe_key, dedupe_key),
+                        source_updated_at = COALESCE(@source_updated_at, source_updated_at),
+                        filename = @filename,
+                        backup_path = @backup_path,
+                        size_bytes = @size_bytes,
+                        updated_at = @updated_at
+                    WHERE id = @id
+                `).run({
+                    id: existing.id,
+                    asset_id: input.assetId ?? null,
+                    dedupe_key: input.dedupeKey ?? null,
+                    source_updated_at: input.sourceUpdatedAt ?? null,
+                    filename: input.filename,
+                    backup_path: input.backupPath,
+                    size_bytes: input.sizeBytes,
+                    updated_at: timestamp,
+                });
+            } else {
+                db.prepare(`
+                    UPDATE event_backup_records
+                    SET asset_id = COALESCE(@asset_id, asset_id),
+                        dedupe_key = COALESCE(@dedupe_key, dedupe_key),
+                        source_updated_at = COALESCE(@source_updated_at, source_updated_at),
+                        updated_at = @updated_at
+                    WHERE id = @id
+                `).run({
+                    id: existing.id,
+                    asset_id: input.assetId ?? null,
+                    dedupe_key: input.dedupeKey ?? null,
+                    source_updated_at: input.sourceUpdatedAt ?? null,
+                    updated_at: timestamp,
+                });
+            }
+
+            const updated = db
+                .prepare("SELECT * FROM event_backup_records WHERE id = ?")
+                .get(existing.id) as EventBackupRecord;
+
+            return { record: updated, inserted: false, conflict: !isRecoveringMissingFile };
+        }
+
+        db.prepare(`
+            INSERT INTO event_backup_records (
+                id, asset_id, media_type, mime_type, content_hash,
+                dedupe_key, source_updated_at, destination_dir, event_date,
+                filename, backup_path, size_bytes, created_at, updated_at
+            )
+            VALUES (
+                @id, @asset_id, @media_type, @mime_type, @content_hash,
+                @dedupe_key, @source_updated_at, @destination_dir, @event_date,
+                @filename, @backup_path, @size_bytes, @created_at, @updated_at
+            )
+        `).run({
+            id,
+            asset_id: input.assetId ?? null,
+            media_type: input.mediaType,
+            mime_type: input.mimeType,
+            content_hash: input.contentHash,
+            dedupe_key: input.dedupeKey ?? null,
+            source_updated_at: input.sourceUpdatedAt ?? null,
+            destination_dir: input.destinationDir,
+            event_date: input.eventDate,
+            filename: input.filename,
+            backup_path: input.backupPath,
+            size_bytes: input.sizeBytes,
+            created_at: timestamp,
+            updated_at: timestamp,
+        });
+
+        const created = db
+            .prepare("SELECT * FROM event_backup_records WHERE id = ?")
+            .get(id) as EventBackupRecord;
+
+        return { record: created, inserted: true, conflict: false };
+    });
+
+    return tx.immediate();
+}
+
+export function attachEventBackupMetadata(
+    id: string,
+    updates: {
+        assetId?: string | null;
+        dedupeKey?: string | null;
+        sourceUpdatedAt?: string | null;
+    },
+    env: LocalEnv = process.env,
+): EventBackupRecord | null {
+    const db = getLocalDatabase(env);
+    const clauses: string[] = [];
+    const params: Record<string, unknown> = { id, updated_at: nowIso() };
+
+    if (updates.assetId !== undefined && updates.assetId !== null) {
+        clauses.push("asset_id = @asset_id");
+        params.asset_id = updates.assetId;
+    }
+    if (updates.dedupeKey !== undefined && updates.dedupeKey !== null) {
+        clauses.push("dedupe_key = @dedupe_key");
+        params.dedupe_key = updates.dedupeKey;
+    }
+    if (updates.sourceUpdatedAt !== undefined && updates.sourceUpdatedAt !== null) {
+        clauses.push("source_updated_at = @source_updated_at");
+        params.source_updated_at = updates.sourceUpdatedAt;
+    }
+
+    if (clauses.length === 0) {
+        const existing = db
+            .prepare("SELECT * FROM event_backup_records WHERE id = ?")
+            .get(id) as EventBackupRecord | undefined;
+        return existing ?? null;
+    }
+
+    clauses.push("updated_at = @updated_at");
+
+    const result = db
+        .prepare(`UPDATE event_backup_records SET ${clauses.join(", ")} WHERE id = @id`)
+        .run(params);
+
+    if (result.changes === 0) {
+        return null;
+    }
+
+    const row = db
+        .prepare("SELECT * FROM event_backup_records WHERE id = ?")
+        .get(id) as EventBackupRecord | undefined;
+    return row ?? null;
+}
+
+export function listRecentEventBackupRecords(
+    options: { eventDate?: string; destinationDir?: string; limit?: number } = {},
+    env: LocalEnv = process.env,
+): EventBackupRecord[] {
+    const db = getLocalDatabase(env);
+    const limit = Math.max(1, Math.min(options.limit ?? 50, 200));
+    const where: string[] = [];
+    const params: unknown[] = [];
+
+    if (options.eventDate) {
+        where.push("event_date = ?");
+        params.push(options.eventDate);
+    }
+
+    if (options.destinationDir) {
+        where.push("destination_dir = ?");
+        params.push(options.destinationDir);
+    }
+
+    const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+    return db
+        .prepare(`
+            SELECT * FROM event_backup_records
+            ${whereSql}
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT ?
+        `)
+        .all(...params, limit) as EventBackupRecord[];
+}
+
+export function getEventBackupCountSummary(
+    options: { eventDate?: string; destinationDir?: string } = {},
+    env: LocalEnv = process.env,
+): EventBackupCountSummary {
+    const db = getLocalDatabase(env);
+    const where: string[] = [];
+    const params: unknown[] = [];
+
+    if (options.eventDate) {
+        where.push("event_date = ?");
+        params.push(options.eventDate);
+    }
+
+    if (options.destinationDir) {
+        where.push("destination_dir = ?");
+        params.push(options.destinationDir);
+    }
+
+    const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+    const rows = db
+        .prepare(`
+            SELECT media_type, COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS total_bytes
+            FROM event_backup_records
+            ${whereSql}
+            GROUP BY media_type
+        `)
+        .all(...params) as Array<{
+            media_type: EventBackupMediaType;
+            count: number;
+            total_bytes: number;
+        }>;
+
+    const summary: EventBackupCountSummary = {
+        total: 0,
+        images: 0,
+        videos: 0,
+        totalBytes: 0,
+    };
+
+    for (const row of rows) {
+        summary.total += row.count;
+        summary.totalBytes += row.total_bytes;
+        if (row.media_type === "final_image") {
+            summary.images += row.count;
+        } else if (row.media_type === "video") {
+            summary.videos += row.count;
+        }
+    }
+
+    return summary;
 }

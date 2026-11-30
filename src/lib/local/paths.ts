@@ -37,6 +37,58 @@ export function getDefaultAppSupportDir(
     return path.join(xdgDataHome, "SnappyStrip");
 }
 
+export function getDefaultEventBackupRootDir(
+    homeDir: string = os.homedir(),
+    env: LocalEnv = process.env,
+): string {
+    const envOverride = env.SNAPPYSTRIP_EVENT_BACKUP_DIR?.trim();
+
+    if (envOverride) {
+        return resolveEventBackupDestinationDir(envOverride, homeDir);
+    }
+
+    return path.join(homeDir, "Pictures", "SnappyStrip");
+}
+
+export function resolveEventBackupDestinationDir(
+    rawPath: string,
+    homeDir: string = os.homedir(),
+): string {
+    if (typeof rawPath !== "string") {
+        throw new LocalStoragePathError("Event backup destination path must be a string.");
+    }
+
+    const trimmed = rawPath.trim();
+
+    if (!trimmed) {
+        throw new LocalStoragePathError("Event backup destination path cannot be empty.");
+    }
+
+    if (trimmed.includes("\0") || /[\r\n]/.test(trimmed)) {
+        throw new LocalStoragePathError("Event backup destination path contains unsafe control characters.");
+    }
+
+    let expanded = trimmed;
+    if (trimmed === "~") {
+        expanded = homeDir;
+    } else if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+        expanded = path.join(homeDir, trimmed.slice(2));
+    }
+
+    if (!path.isAbsolute(expanded)) {
+        throw new LocalStoragePathError("Event backup destination path must be an absolute path or start with ~/.");
+    }
+
+    const resolved = path.resolve(expanded);
+    const parsed = path.parse(resolved);
+
+    if (resolved === parsed.root) {
+        throw new LocalStoragePathError("Event backup destination path cannot be the filesystem root directory.");
+    }
+
+    return resolved;
+}
+
 export function getSnappyStripRootDir(env: LocalEnv = process.env): string {
     const customDir = env.SNAPPYSTRIP_DATA_DIR?.trim();
 

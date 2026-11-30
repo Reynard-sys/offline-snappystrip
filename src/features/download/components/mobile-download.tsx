@@ -29,6 +29,7 @@ import {
     type PhysicalPrintPaperSize,
 } from "@/lib/physical-print/layout";
 import { startPhysicalPrintJob } from "@/lib/physical-print/start-print-job";
+import { triggerLocalEventBackup } from "@/lib/event-backup-client";
 
 const PRINT_DURATION_SECONDS = 2.5;
 const PRINT_PREVIEW_WIDTH = 202;
@@ -76,6 +77,7 @@ export default function MobileDownload({
     const router = useRouter();
     const {
         clearCapturedPhotos,
+        downloadSessionId,
         backendImageAsset,
         backendVideoAsset,
         capturedVideoClips,
@@ -420,6 +422,16 @@ export default function MobileDownload({
                 filename: "snapstrip.jpg",
                 mimeType: downloadBlob.type || "image/jpeg",
             });
+            void triggerLocalEventBackup({
+                kind: "image",
+                blob: downloadBlob,
+                mimeType: downloadBlob.type || "image/jpeg",
+                downloadSessionId,
+                outputSignature: imageOutputSignature,
+                assetId: backendImageAsset.signature === imageOutputSignature
+                    ? backendImageAsset.assetId
+                    : null,
+            });
             setIsDownloadChoiceOpen(false);
             setBackendStatus("idle");
         } catch {
@@ -443,6 +455,16 @@ export default function MobileDownload({
                 blob: output.blob,
                 filename: output.filename,
                 mimeType: output.mimeType,
+            });
+            void triggerLocalEventBackup({
+                kind: "video",
+                blob: output.blob,
+                mimeType: output.mimeType,
+                downloadSessionId,
+                outputSignature: videoOutputSignature,
+                assetId: backendVideoAsset.signature === videoOutputSignature
+                    ? backendVideoAsset.assetId
+                    : null,
             });
             setIsDownloadChoiceOpen(false);
             setBackendStatus("idle");
@@ -496,6 +518,16 @@ export default function MobileDownload({
                 sourceBlob: downloadBlob,
                 mode: physicalPrintMode,
                 paperSize,
+            });
+            void triggerLocalEventBackup({
+                kind: "image",
+                blob: downloadBlob,
+                mimeType: downloadBlob.type || "image/jpeg",
+                downloadSessionId,
+                outputSignature: imageOutputSignature,
+                assetId: backendImageAsset.signature === imageOutputSignature
+                    ? backendImageAsset.assetId
+                    : null,
             });
             setPhysicalPrintStatus("idle");
         } catch {
