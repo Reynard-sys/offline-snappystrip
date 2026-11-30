@@ -1,7 +1,6 @@
 import { notFound } from "next/navigation";
 import PrintJobPage from "@/components/physical-print/print-job-page";
-import { canCurrentUserUsePhysicalPrint } from "@/lib/backend/physical-print-access";
-import { isValidPhysicalPrintJobId } from "@/lib/physical-print/job-id";
+import { canAccessPhysicalPrintJob } from "@/lib/backend/physical-print-access";
 
 export const dynamic = "force-dynamic";
 
@@ -12,13 +11,7 @@ export default async function Page({
 }) {
     const { jobId } = await params;
 
-    if (!isValidPhysicalPrintJobId(jobId)) {
-        notFound();
-    }
-
-    const canUsePhysicalPrint = await canCurrentUserUsePhysicalPrint();
-
-    if (!canUsePhysicalPrint) {
+    if (!(await canAccessPhysicalPrintJob(jobId))) {
         notFound();
     }
 

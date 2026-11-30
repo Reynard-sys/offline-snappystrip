@@ -6,9 +6,14 @@ import { useEffect, useRef, useState } from "react";
 import {
     deletePhysicalPrintJob,
     getPhysicalPrintJob,
+    subscribePhysicalPrintJobs,
     type PhysicalPrintJob,
 } from "@/lib/physical-print/job-store";
-import { PHYSICAL_PRINT_SHEETS, getPhysicalPrintMargin } from "@/lib/physical-print/layout";
+import {
+    buildPhysicalPrintCss,
+    getPhysicalPrintPaperDimensions,
+    getPhysicalPrintPaperLabel,
+} from "@/lib/physical-print/print-css";
 import { createObjectUrl, revokeObjectUrl } from "@/lib/object-url";
 import styles from "./print-job-page.module.css";
 
@@ -17,47 +22,27 @@ type LoadState = "preparing" | "ready" | "missing" | "error";
 const POLL_INTERVAL_MS = 250;
 const POLL_TIMEOUT_MS = 15_000;
 
-const PAPER_LABELS: Record<string, string> = {
-    "4r": "4R",
-    "photo-l": "Photo L",
-};
-
 export default function PrintJobPage({ jobId }: { jobId: string }) {
     const [loadState, setLoadState] = useState<LoadState>("preparing");
     const [job, setJob] = useState<PhysicalPrintJob | null>(null);
     const [previewUrl, setPreviewUrl] = useState("");
     const [isImageReady, setIsImageReady] = useState(false);
     const styleRef = useRef<HTMLStyleElement | null>(null);
+    const previewImgRef = useRef<HTMLImageElement | null>(null);
 
     // Inject dynamic print styles when the job loads so @page matches paper size & hardware bleed
     useEffect(() => {
         if (!job) return;
 
-        const sheet = PHYSICAL_PRINT_SHEETS[job.paperSize];
-        const w = sheet.physicalWidth;
-        const h = sheet.physicalHeight;
-        const margin = getPhysicalPrintMargin(job.mode, job.paperSize);
-        const objectPosition = job.paperSize === "4r" ? "top left" : "center";
-
-        const css = [
-            `@page {`,
-            `  size: ${w} ${h}; /* Enforces exact paper size */`,
-            `  margin: ${margin}; /* Injects the perfect hardware bleed */`,
-            `}`,
-            `@media print {`,
-            `  @page {`,
-            `    size: ${w} ${h}; /* Enforces exact paper size */`,
-            `    margin: ${margin}; /* Injects the perfect hardware bleed */`,
-            `  }`,
-            `  html, body { width: 100%; height: 100%; margin: 0; padding: 0; background: #fff; }`,
-            `  body * { visibility: hidden; }`,
-            `  .${styles.page} { min-height: 0; width: 100%; height: 100%; margin: 0; padding: 0; background: #fff; display: block; overflow: hidden; }`,
-            `  .${styles.shell} { display: none; }`,
-            `  .${styles.printOnly}, .${styles.printOnly} * { visibility: visible; }`,
-            `  .${styles.printOnly} { display: block; position: fixed; inset: 0; width: 100%; height: 100%; background: #fff; }`,
-            `  .${styles.printOnly} img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: ${objectPosition}; print-color-adjust: exact; -webkit-print-color-adjust: exact; }`,
-            `}`,
-        ].join("\n");
+        const css = buildPhysicalPrintCss({
+            mode: job.mode,
+            paperSize: job.paperSize,
+            classNames: {
+                page: styles.page,
+                shell: styles.shell,
+                printOnly: styles.printOnly,
+            },
+        });
 
         const el = document.createElement("style");
         el.textContent = css;
@@ -72,13 +57,55 @@ export default function PrintJobPage({ jobId }: { jobId: string }) {
 
     useEffect(() => {
         let cancelled = false;
+        let failedBySender = false;
         let objectUrl = "";
+        let wakeSleep: (() => void) | null = null;
+        let sleepTimer: number | null = null;
+
+        const clearWake = () => {
+            if (sleepTimer !== null) {
+                window.clearTimeout(sleepTimer);
+                sleepTimer = null;
+            }
+            wakeSleep = null;
+        };
+
+        const waitForNextAttempt = () =>
+            new Promise<void>((resolve) => {
+                wakeSleep = () => {
+                    clearWake();
+                    resolve();
+                };
+                sleepTimer = window.setTimeout(() => {
+                    clearWake();
+                    resolve();
+                }, POLL_INTERVAL_MS);
+            });
+
+        const unsubscribe = subscribePhysicalPrintJobs(jobId, (message) => {
+            if (message.type === "job-failed") {
+                failedBySender = true;
+            }
+            wakeSleep?.();
+        });
 
         const loadJob = async () => {
             const startedAt = Date.now();
+            let hadStorageError = false;
 
             while (!cancelled && Date.now() - startedAt < POLL_TIMEOUT_MS) {
-                const nextJob = await getPhysicalPrintJob(jobId);
+                if (failedBySender) {
+                    setLoadState("error");
+                    return;
+                }
+
+                let nextJob: PhysicalPrintJob | null = null;
+                try {
+                    nextJob = await getPhysicalPrintJob(jobId);
+                    hadStorageError = false;
+                } catch {
+                    hadStorageError = true;
+                }
 
                 if (nextJob) {
                     objectUrl = createObjectUrl(nextJob.blob);
@@ -87,17 +114,23 @@ export default function PrintJobPage({ jobId }: { jobId: string }) {
                         return;
                     }
 
+                    setIsImageReady(false);
                     setJob(nextJob);
                     setPreviewUrl(objectUrl);
                     setLoadState("ready");
                     return;
                 }
 
-                await new Promise((resolve) => window.setTimeout(resolve, POLL_INTERVAL_MS));
+                if (failedBySender) {
+                    setLoadState("error");
+                    return;
+                }
+
+                await waitForNextAttempt();
             }
 
             if (!cancelled) {
-                setLoadState("missing");
+                setLoadState(failedBySender || hadStorageError ? "error" : "missing");
             }
         };
 
@@ -107,9 +140,33 @@ export default function PrintJobPage({ jobId }: { jobId: string }) {
 
         return () => {
             cancelled = true;
+            unsubscribe();
+            clearWake();
             if (objectUrl) revokeObjectUrl(objectUrl);
         };
     }, [jobId]);
+
+    useEffect(() => {
+        if (!previewUrl) return;
+
+        const img = previewImgRef.current;
+        if (!img || !img.complete || img.naturalWidth === 0) return;
+
+        let cancelled = false;
+        const markReady = () => {
+            if (!cancelled) setIsImageReady(true);
+        };
+
+        if (typeof img.decode === "function") {
+            img.decode().then(markReady, markReady);
+        } else {
+            queueMicrotask(markReady);
+        }
+
+        return () => {
+            cancelled = true;
+        };
+    }, [previewUrl]);
 
     const handlePrint = () => {
         if (!previewUrl || !isImageReady) return;
@@ -121,10 +178,8 @@ export default function PrintJobPage({ jobId }: { jobId: string }) {
         window.close();
     };
 
-    const paperLabel = job ? (PAPER_LABELS[job.paperSize] ?? job.paperSize) : "4R";
-    const paperNote = job
-        ? `${PHYSICAL_PRINT_SHEETS[job.paperSize].physicalWidth} x ${PHYSICAL_PRINT_SHEETS[job.paperSize].physicalHeight}`
-        : "";
+    const paperLabel = job ? getPhysicalPrintPaperLabel(job.paperSize) : "4R";
+    const paperNote = job ? getPhysicalPrintPaperDimensions(job.paperSize) : "";
 
     const title =
         loadState === "ready"
@@ -145,10 +200,15 @@ export default function PrintJobPage({ jobId }: { jobId: string }) {
                 <div className={styles.previewWrap}>
                     {previewUrl ? (
                         <img
+                            ref={previewImgRef}
                             src={previewUrl}
                             alt={`${job?.mode ?? "Snapstrip"} ${paperLabel} print sheet`}
                             className={styles.previewImage}
                             onLoad={() => setIsImageReady(true)}
+                            onError={() => {
+                                setIsImageReady(false);
+                                setLoadState("error");
+                            }}
                         />
                     ) : null}
                 </div>
@@ -176,10 +236,9 @@ export default function PrintJobPage({ jobId }: { jobId: string }) {
             </div>
             {previewUrl ? (
                 <div className={styles.printOnly} aria-hidden="true">
-                    <img src={previewUrl} alt="" />
+                    <img src={previewUrl} alt="" decoding="sync" />
                 </div>
             ) : null}
         </main>
     );
 }
-

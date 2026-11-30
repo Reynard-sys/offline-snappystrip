@@ -6,7 +6,9 @@ export function createPhysicalPrintJobId() {
         return crypto.randomUUID();
     }
 
-    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    const randomSuffix = Math.random().toString(36).slice(2) || "0";
+
+    return `${Date.now().toString(36)}-${randomSuffix}`;
 }
 
 export function isValidPhysicalPrintJobId(jobId: string) {

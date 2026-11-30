@@ -1,12 +1,23 @@
 import "server-only";
 
-import { hasOfflineOperatorRole } from "@/lib/offline-operator";
-import { getCurrentUser } from "@/lib/supabase/server";
+import {
+    getOfflineOperatorUser,
+    hasOfflineOperatorRole,
+} from "@/lib/offline-operator";
+import { isValidPhysicalPrintJobId } from "@/lib/physical-print/job-id";
 
 export async function canCurrentUserUsePhysicalPrint() {
-    const { user, error } = await getCurrentUser();
+    const operator = getOfflineOperatorUser();
 
-    if (error || !user) return false;
+    if (!operator) return false;
 
     return hasOfflineOperatorRole("print_operator");
+}
+
+export async function canAccessPhysicalPrintJob(jobId: string) {
+    if (!isValidPhysicalPrintJobId(jobId)) {
+        return false;
+    }
+
+    return canCurrentUserUsePhysicalPrint();
 }
