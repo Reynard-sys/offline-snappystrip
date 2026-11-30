@@ -3,7 +3,6 @@ import InlineScript from "@/components/ui/inline-script";
 import JsonLd from "@/components/seo/json-ld";
 import { getHomeJsonLd } from "@/lib/seo/schema";
 import { HERO_INTRO_SKIP_STORAGE_KEY } from "@/lib/hero-intro-navigation";
-import HomeAuthQueryRedirect from "@/components/auth/home-auth-query-redirect";
 import LandingView from "@/features/landing/components/landing-view";
 
 const homeDescription =
@@ -47,7 +46,6 @@ export const metadata: Metadata = {
 export default function Home() {
   return (
     <>
-      <HomeAuthQueryRedirect />
       <JsonLd data={getHomeJsonLd(homeDescription)} />
       <h1 className="sr-only">{homeHeading}</h1>
       <InlineScript
