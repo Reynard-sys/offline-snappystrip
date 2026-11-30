@@ -4,8 +4,10 @@ import {
     createHash,
     randomBytes,
 } from "node:crypto";
+import { getOrCreateLocalSecret } from "@/lib/local/repositories";
 
 const ENCRYPTED_JSON_MARKER = "snapstrip.encrypted-json.v1";
+const STRIP_CONFIG_SECRET_SETTING_KEY = "secret.strip_config_encryption";
 
 type EncryptedJsonEnvelope = {
     __snapstripEncrypted: typeof ENCRYPTED_JSON_MARKER;
@@ -15,11 +17,10 @@ type EncryptedJsonEnvelope = {
 };
 
 function getEncryptionKey() {
-    const secret = process.env.STRIP_CONFIG_ENCRYPTION_SECRET ?? process.env.DOWNLOAD_TOKEN_SECRET;
-
-    if (!secret) {
-        throw new Error("Missing STRIP_CONFIG_ENCRYPTION_SECRET or DOWNLOAD_TOKEN_SECRET.");
-    }
+    const secret =
+        process.env.STRIP_CONFIG_ENCRYPTION_SECRET?.trim()
+        || process.env.DOWNLOAD_TOKEN_SECRET?.trim()
+        || getOrCreateLocalSecret(STRIP_CONFIG_SECRET_SETTING_KEY);
 
     return createHash("sha256").update(secret).digest();
 }

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { NextRequest } from "next/server";
 import { hashSecurityIdentifier } from "@/lib/backend/tokens";
+import { consumeLocalRateLimit } from "@/lib/local/repositories";
 
 export type RateLimitRule = {
     dimension: "ip" | "recipient" | "asset" | "creator_session" | "download_session";
@@ -41,6 +42,29 @@ export async function enforceSecurityRateLimits(
         }
 
         if (data !== true) {
+            return {
+                limited: true,
+                dimension: rule.dimension,
+                retryAfter: rule.windowSeconds,
+            };
+        }
+    }
+
+    return { limited: false, dimension: null, retryAfter: 0 };
+}
+
+export function enforceLocalSecurityRateLimits(rules: RateLimitRule[]) {
+    for (const rule of rules) {
+        if (!rule.value) continue;
+
+        const allowed = consumeLocalRateLimit({
+            dimension: rule.dimension,
+            keyHash: hashRateLimitValue(rule.value),
+            limit: rule.limit,
+            windowSeconds: rule.windowSeconds,
+        });
+
+        if (!allowed) {
             return {
                 limited: true,
                 dimension: rule.dimension,

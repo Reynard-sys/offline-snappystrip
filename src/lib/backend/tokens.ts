@@ -1,4 +1,8 @@
 import crypto from "node:crypto";
+import { getOrCreateLocalSecret } from "@/lib/local/repositories";
+
+const DOWNLOAD_TOKEN_SECRET_SETTING_KEY = "secret.download_token";
+const EMAIL_HASH_SECRET_SETTING_KEY = "secret.email_hash";
 
 type SignedTokenClaims = {
     v: 1;
@@ -11,13 +15,13 @@ type SignedTokenClaims = {
 };
 
 function getTokenSecret() {
-    const secret = process.env.DOWNLOAD_TOKEN_SECRET;
+    const secret = process.env.DOWNLOAD_TOKEN_SECRET?.trim();
 
-    if (!secret) {
-        throw new Error("Missing DOWNLOAD_TOKEN_SECRET.");
+    if (secret) {
+        return secret;
     }
 
-    return secret;
+    return getOrCreateLocalSecret(DOWNLOAD_TOKEN_SECRET_SETTING_KEY);
 }
 
 function signPayload(payload: string) {
@@ -118,11 +122,8 @@ export function hashSecurityIdentifier(value: string) {
 }
 
 export function hashEmailAddress(email: string) {
-    const secret = process.env.EMAIL_HASH_SECRET;
-
-    if (!secret) {
-        throw new Error("Missing EMAIL_HASH_SECRET.");
-    }
+    const secret = process.env.EMAIL_HASH_SECRET?.trim()
+        || getOrCreateLocalSecret(EMAIL_HASH_SECRET_SETTING_KEY);
 
     return crypto
         .createHmac("sha256", secret)
