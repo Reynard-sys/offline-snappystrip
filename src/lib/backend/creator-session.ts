@@ -36,12 +36,29 @@ export function getOrCreateCreatorSession(request: NextRequest): CreatorSession 
     };
 }
 
-export function attachCreatorSession(response: NextResponse, session: CreatorSession) {
+function isSecureRequest(request?: NextRequest): boolean {
+    if (!request) {
+        return false;
+    }
+
+    const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+    if (forwardedProto) {
+        return forwardedProto === "https";
+    }
+
+    return request.nextUrl.protocol === "https:";
+}
+
+export function attachCreatorSession(
+    response: NextResponse,
+    session: CreatorSession,
+    request?: NextRequest,
+) {
     if (!session.isNew) return response;
 
     response.cookies.set(CREATOR_SESSION_COOKIE, session.token, {
         httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
+        secure: isSecureRequest(request),
         sameSite: "lax",
         path: "/",
         maxAge: CREATOR_SESSION_TTL_SECONDS,

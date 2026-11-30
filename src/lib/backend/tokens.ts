@@ -6,7 +6,7 @@ const EMAIL_HASH_SECRET_SETTING_KEY = "secret.email_hash";
 
 type SignedTokenClaims = {
     v: 1;
-    typ: "download" | "creator" | "asset_session";
+    typ: "download" | "creator" | "asset_session" | "media_upload";
     sid: string;
     jti: string;
     aid?: string;
@@ -66,6 +66,14 @@ export function createSignedCreatorToken(ttlSeconds: number) {
 export function createSignedAssetSessionToken(assetId: string, ttlSeconds: number) {
     return createSignedToken({
         typ: "asset_session",
+        sid: crypto.randomUUID(),
+        aid: assetId,
+    }, ttlSeconds);
+}
+
+export function createSignedMediaUploadToken(assetId: string, ttlSeconds: number) {
+    return createSignedToken({
+        typ: "media_upload",
         sid: crypto.randomUUID(),
         aid: assetId,
     }, ttlSeconds);

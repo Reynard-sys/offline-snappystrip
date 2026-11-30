@@ -171,6 +171,7 @@ export type UpdateMediaAssetInput = {
     objectKey?: string;
     mimeType?: string;
     sizeBytes?: number;
+    source?: MediaAssetSource;
     expiresAt?: string | null;
     deletedAt?: string | null;
     ownerId?: string | null;
@@ -201,6 +202,10 @@ export function updateMediaAsset(
         clauses.push("size_bytes = @size_bytes");
         params.size_bytes = updates.sizeBytes;
     }
+    if (updates.source !== undefined) {
+        clauses.push("source = @source");
+        params.source = updates.source;
+    }
     if (updates.expiresAt !== undefined) {
         clauses.push("expires_at = @expires_at");
         params.expires_at = updates.expiresAt;
@@ -229,6 +234,23 @@ export function updateMediaAsset(
     }
 
     return getMediaAssetById(id, env);
+}
+
+export function extendMediaAssetExpiryIfActive(
+    id: string,
+    expiresAt: string,
+    env: LocalEnv = process.env,
+): boolean {
+    const db = getLocalDatabase(env);
+    const result = db
+        .prepare(`
+            UPDATE media_assets
+            SET expires_at = ?, updated_at = ?
+            WHERE id = ? AND deleted_at IS NULL
+        `)
+        .run(expiresAt, nowIso(), id);
+
+    return result.changes > 0;
 }
 
 export function markMediaAssetDeleted(

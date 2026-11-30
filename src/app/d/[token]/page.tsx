@@ -1,9 +1,9 @@
 import { redirect } from "next/navigation";
-import { createPresignedDownloadUrl } from "@/lib/backend/r2";
 import { resolveDownloadToken } from "@/lib/backend/download-link";
 import { DownloadPreviewView } from "@/features/d";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 type DownloadPreviewPageProps = {
     params: Promise<{
@@ -41,20 +41,10 @@ export default async function DownloadPreviewPage({
         ? await resolveDownloadToken(requestedVideoToken)
         : null;
     const videoOutput = resolvedVideo?.asset.media_type === "video" ? resolvedVideo : null;
-    const [previewUrl, videoPreviewUrl] = await Promise.all([
-        createPresignedDownloadUrl({
-            bucket: asset.bucket,
-            objectKey: asset.object_key,
-            contentType: asset.mime_type,
-        }),
-        videoOutput
-            ? createPresignedDownloadUrl({
-                bucket: videoOutput.asset.bucket,
-                objectKey: videoOutput.asset.object_key,
-                contentType: videoOutput.asset.mime_type,
-            })
-            : Promise.resolve(null),
-    ]);
+    const previewUrl = `/d/${encodeURIComponent(token)}/media`;
+    const videoPreviewUrl = videoOutput && requestedVideoToken
+        ? `/d/${encodeURIComponent(requestedVideoToken)}/media`
+        : null;
     const isPrimaryVideo = asset.media_type === "video";
     const hasPictureAndVideo = !isPrimaryVideo && Boolean(videoOutput && videoPreviewUrl);
     const expiresAt = getEarlierExpiration(link.expires_at, videoOutput?.link.expires_at);

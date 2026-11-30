@@ -1,29 +1,27 @@
 import { isExpired } from "@/lib/backend/http";
-import { getSupabaseAdmin } from "@/lib/backend/supabase-admin";
 import { hashDownloadToken } from "@/lib/backend/tokens";
+import {
+    consumeDownloadLinkAtomically,
+    getDownloadLinkByTokenHash,
+    getMediaAssetById,
+    type DownloadLinkRecord,
+    type LocalEnv,
+    type MediaAssetRecord,
+    type MediaFileStat,
+    statMediaFile,
+} from "@/lib/local";
 
-export type DownloadLinkRow = {
-    id: string;
-    asset_id: string;
-    purpose: "qr" | "email" | "direct";
-    expires_at: string;
-    used_count: number;
-    max_uses: number | null;
-    signed_session_hash: string | null;
-    recipient_email_hash: string | null;
+export type DownloadLinkRow = DownloadLinkRecord;
+export type DownloadMediaAsset = MediaAssetRecord;
+
+export type ResolvedDownloadToken = {
+    link: DownloadLinkRow;
+    asset: DownloadMediaAsset;
+    fileStat: MediaFileStat;
+    tokenHash: string;
 };
 
-export type DownloadMediaAsset = {
-    id: string;
-    bucket: string;
-    object_key: string;
-    media_type: "final_image" | "video" | "custom_design";
-    mime_type: string;
-    expires_at: string | null;
-    deleted_at: string | null;
-};
-
-export function getDownloadFilename(asset: DownloadMediaAsset) {
+export function getDownloadFilename(asset: Pick<DownloadMediaAsset, "mime_type">) {
     if (asset.mime_type === "video/mp4") return "snapstrip-video.mp4";
     if (asset.mime_type === "video/webm") return "snapstrip-video.webm";
     if (asset.mime_type === "image/png") return "snapstrip.png";
@@ -31,18 +29,16 @@ export function getDownloadFilename(asset: DownloadMediaAsset) {
     return "snapstrip.jpg";
 }
 
-export async function resolveDownloadToken(token: string) {
+export async function resolveDownloadToken(
+    token: string,
+    env: LocalEnv = process.env,
+): Promise<ResolvedDownloadToken | null> {
     if (!token) return null;
 
-    const supabase = getSupabaseAdmin();
     const tokenHash = hashDownloadToken(token);
-    const { data: link, error: linkError } = await supabase
-        .from("download_links")
-        .select("id, asset_id, purpose, expires_at, used_count, max_uses, signed_session_hash, recipient_email_hash")
-        .eq("token_hash", tokenHash)
-        .maybeSingle<DownloadLinkRow>();
+    const link = getDownloadLinkByTokenHash(tokenHash, env);
 
-    if (linkError || !link || isExpired(link.expires_at)) {
+    if (!link || isExpired(link.expires_at)) {
         return null;
     }
 
@@ -50,15 +46,10 @@ export async function resolveDownloadToken(token: string) {
         return null;
     }
 
-    const { data: asset, error: assetError } = await supabase
-        .from("media_assets")
-        .select("id, bucket, object_key, media_type, mime_type, expires_at, deleted_at")
-        .eq("id", link.asset_id)
-        .maybeSingle<DownloadMediaAsset>();
+    const asset = getMediaAssetById(link.asset_id, env);
 
     if (
-        assetError
-        || !asset
+        !asset
         || asset.deleted_at
         || (link.purpose !== "qr" && isExpired(asset.expires_at))
         || asset.media_type === "custom_design"
@@ -66,34 +57,45 @@ export async function resolveDownloadToken(token: string) {
         return null;
     }
 
+    const fileStat = await statMediaFile({
+        bucket: asset.bucket,
+        objectKey: asset.object_key,
+        env,
+    });
+
+    if (!fileStat) {
+        return null;
+    }
+
     return {
-        supabase,
         link,
         asset,
+        fileStat,
         tokenHash,
     };
 }
 
-export async function consumeDownloadToken(token: string) {
-    const resolved = await resolveDownloadToken(token);
+export async function consumeDownloadToken(
+    token: string,
+    env: LocalEnv = process.env,
+): Promise<ResolvedDownloadToken | null> {
+    const resolved = await resolveDownloadToken(token, env);
 
     if (!resolved) return null;
     if (resolved.link.purpose === "qr") return resolved;
 
-    const { data, error } = await resolved.supabase.rpc("consume_download_link", {
-        p_token_hash: resolved.tokenHash,
-    });
-    const consumed = Array.isArray(data) ? data[0] : null;
+    const consumed = consumeDownloadLinkAtomically(
+        resolved.tokenHash,
+        new Date().toISOString(),
+        env,
+    );
 
-    if (error || !consumed || consumed.asset_id !== resolved.asset.id) {
+    if (!consumed || consumed.asset_id !== resolved.asset.id) {
         return null;
     }
 
     return {
         ...resolved,
-        link: {
-            ...resolved.link,
-            used_count: consumed.used_count as number,
-        },
+        link: consumed,
     };
 }

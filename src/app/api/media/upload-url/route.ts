@@ -1,85 +1,27 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import {
-    CUSTOM_DESIGN_MIME_TYPES,
-    ASSET_SESSION_TTL_SECONDS,
-    FINAL_IMAGE_MIME_TYPES,
-    MAX_CUSTOM_DESIGN_BYTES,
-    MAX_FINAL_IMAGE_BYTES,
-    MAX_VIDEO_BYTES,
-    TEMP_IMAGE_TTL_HOURS,
-    TEMP_VIDEO_TTL_HOURS,
-    VIDEO_MIME_TYPES,
-} from "@/lib/backend/constants";
-import { addHours, isExpired, jsonError } from "@/lib/backend/http";
+import { ASSET_SESSION_TTL_SECONDS } from "@/lib/backend/constants";
 import { attachCreatorSession, getOrCreateCreatorSession } from "@/lib/backend/creator-session";
 import { isUploadEdgeRateLimited } from "@/lib/backend/edge-rate-limit";
-import { enforceSecurityRateLimits, getClientIp } from "@/lib/backend/rate-limit";
-import {
-    createPresignedUploadUrl,
-    getR2CollectionBucket,
-    getR2TempBucket,
-} from "@/lib/backend/r2";
+import { isExpired, jsonError } from "@/lib/backend/http";
+import { enforceLocalSecurityRateLimits, getClientIp } from "@/lib/backend/rate-limit";
 import { createUploadUrlSchema } from "@/lib/backend/schemas";
-import { getSupabaseAdmin } from "@/lib/backend/supabase-admin";
-import { createPrivateObjectKey, createSignedAssetSessionToken } from "@/lib/backend/tokens";
+import { createSignedAssetSessionToken } from "@/lib/backend/tokens";
+import {
+    createLocalMediaObjectKey,
+    createLocalUploadUrl,
+    createMediaAsset,
+    getLocalMediaBucketForType,
+    getMaxMediaBytes,
+    getMediaAssetById,
+    getMediaExpiresAt,
+    isAllowedMediaMimeType,
+    normalizeMimeType,
+    updateMediaAsset,
+} from "@/lib/local";
 import { getCurrentUser } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
-
-type MediaAsset = {
-    id: string;
-    owner_id: string | null;
-    bucket: string;
-    object_key: string;
-    media_type: "video" | "final_image" | "custom_design";
-    expires_at: string | null;
-    deleted_at: string | null;
-    creator_session_hash: string | null;
-};
-
-const extensionByMimeType: Record<string, string> = {
-    "image/jpeg": "jpg",
-    "image/png": "png",
-    "image/webp": "webp",
-    "video/webm": "webm",
-    "video/mp4": "mp4",
-};
-
-function isAllowedMimeType(mediaType: string, mimeType: string) {
-    if (mediaType === "final_image") return FINAL_IMAGE_MIME_TYPES.includes(mimeType as never);
-    if (mediaType === "video") return VIDEO_MIME_TYPES.includes(mimeType as never);
-    if (mediaType === "custom_design") return CUSTOM_DESIGN_MIME_TYPES.includes(mimeType as never);
-    return false;
-}
-
-function getMaxBytes(mediaType: string) {
-    if (mediaType === "video") return MAX_VIDEO_BYTES;
-    if (mediaType === "custom_design") return MAX_CUSTOM_DESIGN_BYTES;
-    return MAX_FINAL_IMAGE_BYTES;
-}
-
-function getExpiresAt(mediaType: string) {
-    const now = new Date();
-
-    if (mediaType === "custom_design") return null;
-    if (mediaType === "video") return addHours(now, TEMP_VIDEO_TTL_HOURS).toISOString();
-    return addHours(now, TEMP_IMAGE_TTL_HOURS).toISOString();
-}
-
-function getMissingUploadConfig(mediaType: string) {
-    const keys = [
-        "NEXT_PUBLIC_SUPABASE_URL",
-        "SUPABASE_SERVICE_ROLE_KEY",
-        "DOWNLOAD_TOKEN_SECRET",
-        "R2_ACCOUNT_ID",
-        "R2_ACCESS_KEY_ID",
-        "R2_SECRET_ACCESS_KEY",
-        mediaType === "custom_design" ? "R2_BUCKET_COLLECTION" : "R2_BUCKET_TEMP",
-    ];
-
-    return keys.filter((key) => !process.env[key]);
-}
 
 export async function POST(request: NextRequest) {
     try {
@@ -101,22 +43,14 @@ export async function POST(request: NextRequest) {
             return jsonError("Invalid upload request.", 400, parsed.error.flatten());
         }
 
-        const { mediaType, mimeType, sizeBytes, source, replaceAssetId } = parsed.data;
-        const missingConfig = getMissingUploadConfig(mediaType);
+        const { mediaType, sizeBytes, source, replaceAssetId } = parsed.data;
+        const mimeType = normalizeMimeType(parsed.data.mimeType);
 
-        if (missingConfig.length > 0) {
-            return jsonError(
-                "Upload backend is not configured.",
-                500,
-                `Missing ${missingConfig.join(", ")}.`,
-            );
-        }
-
-        if (!isAllowedMimeType(mediaType, mimeType)) {
+        if (!isAllowedMediaMimeType(mediaType, mimeType)) {
             return jsonError("Unsupported file type.");
         }
 
-        if (sizeBytes > getMaxBytes(mediaType)) {
+        if (sizeBytes > getMaxMediaBytes(mediaType)) {
             return jsonError("File is too large.", 413);
         }
 
@@ -132,29 +66,20 @@ export async function POST(request: NextRequest) {
             ownerId = user.id;
         }
 
-        const supabase = getSupabaseAdmin();
         const creatorSession = getOrCreateCreatorSession(request);
-        const rateLimit = await enforceSecurityRateLimits(supabase, [
-            { dimension: "ip", value: getClientIp(request), limit: 30, windowSeconds: 60 },
-            { dimension: "creator_session", value: creatorSession.sessionHash, limit: 20, windowSeconds: 60 },
+        const rateLimit = enforceLocalSecurityRateLimits([
+            { dimension: "ip", value: getClientIp(request), limit: 60, windowSeconds: 60 },
+            { dimension: "creator_session", value: creatorSession.sessionHash, limit: 40, windowSeconds: 60 },
         ]);
 
         if (rateLimit.limited) {
             return jsonError("Too many upload requests. Try again shortly.", 429);
         }
 
-        const expiresAt = getExpiresAt(mediaType);
+        const expiresAt = getMediaExpiresAt(mediaType);
 
         if (replaceAssetId) {
-            const { data: asset, error: assetError } = await supabase
-                .from("media_assets")
-                .select("id, owner_id, bucket, object_key, media_type, expires_at, deleted_at, creator_session_hash")
-                .eq("id", replaceAssetId)
-                .maybeSingle<MediaAsset>();
-
-            if (assetError) {
-                return jsonError("Could not load media asset.", 500, assetError.message);
-            }
+            const asset = getMediaAssetById(replaceAssetId);
 
             if (!asset || asset.deleted_at || isExpired(asset.expires_at)) {
                 return jsonError("This media asset can no longer be replaced.", 404);
@@ -172,90 +97,65 @@ export async function POST(request: NextRequest) {
                 return jsonError("This anonymous media asset cannot be replaced.", 403);
             }
 
-            const uploadUrl = await createPresignedUploadUrl({
-                bucket: asset.bucket,
-                objectKey: asset.object_key,
-                contentType: mimeType,
+            const updated = updateMediaAsset(asset.id, {
+                source,
+                expiresAt,
+                deletedAt: null,
             });
 
-            const { error: updateError } = await supabase
-                .from("media_assets")
-                .update({
-                    mime_type: mimeType,
-                    size_bytes: sizeBytes,
-                    source,
-                    expires_at: expiresAt,
-                    deleted_at: null,
-                })
-                .eq("id", asset.id);
-
-            if (updateError) {
-                return jsonError("Could not update media asset.", 500, updateError.message);
+            if (!updated) {
+                return jsonError("Could not update media asset.", 500);
             }
 
-            return attachCreatorSession(NextResponse.json({
-                assetId: asset.id,
-                assetSessionToken: createSignedAssetSessionToken(asset.id, ASSET_SESSION_TTL_SECONDS),
-                uploadUrl,
-                expiresAt,
-                replaced: true,
-            }), creatorSession);
+            const uploadUrl = createLocalUploadUrl(asset.id);
+
+            return attachCreatorSession(
+                NextResponse.json({
+                    assetId: asset.id,
+                    assetSessionToken: createSignedAssetSessionToken(asset.id, ASSET_SESSION_TTL_SECONDS),
+                    uploadUrl,
+                    expiresAt,
+                    replaced: true,
+                }),
+                creatorSession,
+                request,
+            );
         }
 
         const assetId = randomUUID();
-        const fileId = randomUUID();
-        const extension = extensionByMimeType[mimeType] ?? "bin";
-        const bucket = mediaType === "custom_design" ? getR2CollectionBucket() : getR2TempBucket();
-        const objectKey = createPrivateObjectKey([
-            mediaType === "custom_design" ? "collection" : "temp",
+        const bucket = getLocalMediaBucketForType(mediaType);
+        const objectKey = createLocalMediaObjectKey({
             mediaType,
-            ownerId ?? "anonymous",
+            ownerId,
             assetId,
-            `${fileId}.${extension}`,
-        ]);
+            mimeType,
+        });
 
-        const { error } = await supabase
-            .from("media_assets")
-            .insert({
-                id: assetId,
-                owner_id: ownerId,
-                bucket,
-                object_key: objectKey,
-                media_type: mediaType,
-                mime_type: mimeType,
-                size_bytes: sizeBytes,
-                source,
-                expires_at: expiresAt,
-                creator_session_hash: ownerId ? null : creatorSession.sessionHash,
-            });
-
-        if (error) {
-            return jsonError("Could not create media asset.", 500, error.message);
-        }
-
-        let uploadUrl: string;
-
-        try {
-            uploadUrl = await createPresignedUploadUrl({
-                bucket,
-                objectKey,
-                contentType: mimeType,
-            });
-        } catch (error) {
-            await supabase
-                .from("media_assets")
-                .update({ deleted_at: new Date().toISOString() })
-                .eq("id", assetId);
-
-            throw error;
-        }
-
-        return attachCreatorSession(NextResponse.json({
-            assetId,
-            assetSessionToken: createSignedAssetSessionToken(assetId, ASSET_SESSION_TTL_SECONDS),
-            uploadUrl,
+        createMediaAsset({
+            id: assetId,
+            ownerId,
+            bucket,
+            objectKey,
+            mediaType,
+            mimeType,
+            sizeBytes,
+            source,
             expiresAt,
-        }), creatorSession);
+            creatorSessionHash: ownerId ? null : creatorSession.sessionHash,
+        });
+
+        const uploadUrl = createLocalUploadUrl(assetId);
+
+        return attachCreatorSession(
+            NextResponse.json({
+                assetId,
+                assetSessionToken: createSignedAssetSessionToken(assetId, ASSET_SESSION_TTL_SECONDS),
+                uploadUrl,
+                expiresAt,
+            }),
+            creatorSession,
+            request,
+        );
     } catch (error) {
         return jsonError(
             "Could not prepare upload.",
