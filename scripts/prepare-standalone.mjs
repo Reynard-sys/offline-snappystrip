@@ -25,6 +25,12 @@ if (fs.existsSync(publicSrc)) {
   fs.cpSync(publicSrc, publicDest, { recursive: true });
 }
 
+// Prevent recursive embedding if a previous packaged build exists in release/.
+const releaseInStandalone = path.join(standaloneDir, "release");
+if (fs.existsSync(releaseInStandalone)) {
+  fs.rmSync(releaseInStandalone, { recursive: true, force: true });
+}
+
 // Next.js file tracing can miss dynamically resolved native prebuild binaries in better-sqlite3.
 const sqlitePrebuildsSrc = path.join(projectRoot, "node_modules", "better-sqlite3", "prebuilds");
 const sqliteStandaloneDir = path.join(standaloneDir, "node_modules", "better-sqlite3");

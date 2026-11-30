@@ -14,6 +14,7 @@ const eslintConfig = defineConfig([
     "build/**",
     "dist-electron/**",
     "dist/**",
+    "release/**",
     "test-r2.mjs",
     "next-env.d.ts",
   ]),
