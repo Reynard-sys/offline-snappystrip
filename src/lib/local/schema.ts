@@ -146,4 +146,15 @@ CREATE INDEX IF NOT EXISTS security_rate_limit_events_lookup_idx
     ON security_rate_limit_events (dimension, key_hash, created_at DESC);
 `,
     },
+    {
+        version: 2,
+        name: "002_email_outbox_metadata_and_backoff",
+        sql: `
+ALTER TABLE email_outbox ADD COLUMN strip_mode TEXT NULL;
+ALTER TABLE email_outbox ADD COLUMN next_attempt_at TEXT NULL;
+
+CREATE INDEX IF NOT EXISTS email_outbox_status_next_attempt_idx
+    ON email_outbox (status, next_attempt_at, created_at ASC);
+`,
+    },
 ];
