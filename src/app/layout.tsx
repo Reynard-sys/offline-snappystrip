@@ -1,9 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
-import { Quicksand } from "next/font/google";
 import ImageDragGuard from "@/components/ui/image-drag-guard";
-import OAuthRedirectHandler from "@/components/ui/oauth-redirect-handler";
-import VercelAnalytics from "@/components/analytics/vercel-analytics";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
 import "./globals.css";
 
@@ -13,8 +10,10 @@ const happySchool = localFont({
   display: "swap",
 });
 
-const quicksand = Quicksand({
-  subsets: ["latin"],
+const quicksand = localFont({
+  src: "./fonts/Quicksand-Variable.woff2",
+  weight: "300 700",
+  style: "normal",
   variable: "--font-quicksand",
   display: "swap",
 });
@@ -79,9 +78,7 @@ export default function RootLayout({
     >
       <body className="font-quicksand" suppressHydrationWarning>
         <ImageDragGuard />
-        <OAuthRedirectHandler />
         {children}
-        <VercelAnalytics />
       </body>
     </html>
   );
