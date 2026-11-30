@@ -8,6 +8,7 @@
     "start": "NEXT_TELEMETRY_DISABLED=1 next start",
     "start:standalone": "NEXT_TELEMETRY_DISABLED=1 node .next/standalone/server.js",
     "lint": "eslint",
+    "test": "node --import ./tests/ts-alias-loader.mjs --test tests/*.test.ts",
     "carousel": "node scripts/optimize-carousel-webp.mjs",
     "ui:svg-to-webp": "node scripts/optimize-ui-svg-to-webp.mjs",
     "premade:previews": "node scripts/generate-premade-previews.cjs"
@@ -17,6 +18,7 @@
     "@aws-sdk/s3-request-presigner": "^3.1085.0",
     "@supabase/ssr": "^0.12.1",
     "@supabase/supabase-js": "^2.110.3",
+    "better-sqlite3": "^13.2.0",
     "framer-motion": "^12.42.0",
     "lucide-react": "^1.23.0",
     "mp4-muxer": "^5.2.2",
@@ -30,6 +32,7 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
+    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^20",
     "@types/nodemailer": "^8.0.1",
     "@types/react": "^19",

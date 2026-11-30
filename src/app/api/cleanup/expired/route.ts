@@ -1,34 +1,63 @@
+import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { jsonError } from "@/lib/backend/http";
-import { deleteR2Object } from "@/lib/backend/r2";
-import { getSupabaseAdmin } from "@/lib/backend/supabase-admin";
+import { runExpiredCleanup } from "@/lib/local/cleanup";
 
 export const runtime = "nodejs";
-
-type MediaAsset = {
-    id: string;
-    bucket: string;
-    object_key: string;
-};
-
-type FailedAssetDelete = {
-    id: string;
-    objectKey: string;
-    error: string;
-};
 
 function getErrorMessage(error: unknown) {
     return error instanceof Error ? error.message : "Unknown cleanup error.";
 }
 
-function isAuthorized(request: NextRequest) {
-    const secret = process.env.CRON_SECRET ?? process.env.CLEANUP_CRON_SECRET;
+function timingSafeMatches(provided: string | null, expected: string): boolean {
+    if (!provided) return false;
+    const providedBuf = Buffer.from(provided);
+    const expectedBuf = Buffer.from(expected);
 
-    if (!secret) {
-        throw new Error("Missing CRON_SECRET or CLEANUP_CRON_SECRET.");
+    if (providedBuf.length !== expectedBuf.length) {
+        return false;
     }
 
-    return request.headers.get("authorization") === `Bearer ${secret}`;
+    return crypto.timingSafeEqual(providedBuf, expectedBuf);
+}
+
+function extractHostname(hostHeader: string | null): string {
+    if (!hostHeader) return "";
+    const trimmed = hostHeader.trim().toLowerCase();
+
+    if (trimmed.startsWith("[")) {
+        const closingIndex = trimmed.indexOf("]");
+        return closingIndex > 1 ? trimmed.slice(1, closingIndex) : "";
+    }
+
+    return trimmed.split(":")[0] ?? "";
+}
+
+function isLoopbackHost(hostHeader: string | null): boolean {
+    const hostname = extractHostname(hostHeader);
+    return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
+}
+
+function isLoopbackIp(ipHeader: string | null): boolean {
+    if (!ipHeader) return true;
+    const firstIp = ipHeader.split(",")[0]?.trim().toLowerCase() ?? "";
+    return (
+        firstIp === "127.0.0.1"
+        || firstIp === "::1"
+        || firstIp === "::ffff:127.0.0.1"
+    );
+}
+
+function isAuthorized(request: NextRequest): boolean {
+    const secret = process.env.CRON_SECRET?.trim() || process.env.CLEANUP_CRON_SECRET?.trim();
+
+    if (secret && timingSafeMatches(request.headers.get("authorization"), `Bearer ${secret}`)) {
+        return true;
+    }
+
+    // In local offline mode without an explicit secret, allow local loopback calls only.
+    const forwardedFor = request.headers.get("x-forwarded-for") ?? request.headers.get("x-real-ip");
+    return !secret && isLoopbackHost(request.headers.get("host")) && isLoopbackIp(forwardedFor);
 }
 
 async function runCleanup(request: NextRequest) {
@@ -37,83 +66,14 @@ async function runCleanup(request: NextRequest) {
             return jsonError("Unauthorized.", 401);
         }
 
-        const supabase = getSupabaseAdmin();
-        const now = new Date().toISOString();
-        const { data: expiredAssetsData, error: assetError } = await supabase
-            .from("media_assets")
-            .select("id, bucket, object_key")
-            .not("expires_at", "is", null)
-            .lte("expires_at", now)
-            .is("deleted_at", null)
-            .limit(100);
-
-        if (assetError) {
-            return jsonError("Could not load expired assets.", 500, assetError.message);
-        }
-
-        let deletedObjects = 0;
-        const failedAssetDeletes: FailedAssetDelete[] = [];
-
-        const expiredAssets = (expiredAssetsData ?? []) as MediaAsset[];
-
-        for (const asset of expiredAssets) {
-            try {
-                await deleteR2Object({
-                    bucket: asset.bucket,
-                    objectKey: asset.object_key,
-                });
-
-                const { error: updateError } = await supabase
-                    .from("media_assets")
-                    .update({ deleted_at: new Date().toISOString() })
-                    .eq("id", asset.id);
-
-                if (updateError) {
-                    failedAssetDeletes.push({
-                        id: asset.id,
-                        objectKey: asset.object_key,
-                        error: updateError.message,
-                    });
-                    continue;
-                }
-
-                deletedObjects += 1;
-            } catch (error) {
-                failedAssetDeletes.push({
-                    id: asset.id,
-                    objectKey: asset.object_key,
-                    error: getErrorMessage(error),
-                });
-            }
-        }
-
-        const { count: deletedLinks, error: linkDeleteError } = await supabase
-            .from("download_links")
-            .delete({ count: "exact" })
-            .lte("expires_at", now);
-
-        if (linkDeleteError) {
-            return jsonError("Could not delete expired download links.", 500, linkDeleteError.message);
-        }
-
-        const { count: deletedEmailJobs, error: emailJobDeleteError } = await supabase
-            .from("email_jobs")
-            .delete({ count: "exact" })
-            .lte("delete_after", now);
-
-        if (emailJobDeleteError) {
-            return jsonError("Could not delete expired email jobs.", 500, emailJobDeleteError.message);
-        }
-
+        const result = await runExpiredCleanup();
         const responseBody = {
-            deletedObjects,
-            markedAssets: deletedObjects,
-            failedAssetDeletes,
-            deletedLinks: deletedLinks ?? 0,
-            deletedEmailJobs: deletedEmailJobs ?? 0,
+            ...result,
+            deletedObjects: result.deletedFiles,
+            deletedEmailJobs: result.deletedEmailOutboxJobs,
         };
 
-        if (failedAssetDeletes.length > 0) {
+        if (result.failedAssetDeletes.length > 0) {
             return NextResponse.json(responseBody, { status: 207 });
         }
 

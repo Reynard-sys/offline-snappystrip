@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { OFFLINE_OPERATOR_USER } from "@/lib/offline-operator";
 
 export async function createSupabaseServerClient() {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -29,11 +30,9 @@ export async function createSupabaseServerClient() {
 }
 
 export async function getCurrentUser() {
-    const supabase = await createSupabaseServerClient();
-    const {
-        data: { user },
-        error,
-    } = await supabase.auth.getUser();
-
-    return { supabase, user, error };
+    return {
+        supabase: null as Awaited<ReturnType<typeof createSupabaseServerClient>> | null,
+        user: OFFLINE_OPERATOR_USER,
+        error: null,
+    };
 }
