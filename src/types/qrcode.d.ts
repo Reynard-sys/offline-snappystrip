@@ -1,0 +1,12 @@
+declare module "qrcode" {
+    export function toCanvas(
+        canvas: HTMLCanvasElement,
+        text: string,
+        options?: Record<string, unknown>,
+    ): Promise<HTMLCanvasElement>;
+
+    export function toDataURL(
+        text: string,
+        options?: Record<string, unknown>,
+    ): Promise<string>;
+}

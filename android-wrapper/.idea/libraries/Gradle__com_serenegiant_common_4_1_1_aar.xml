@@ -1,0 +1,14 @@
+<component name="libraryTable">
+  <library name="Gradle: com.serenegiant:common:4.1.1@aar" external-system-id="GRADLE">
+    <ANNOTATIONS>
+      <root url="jar://$USER_HOME$/.gradle/caches/9.0.0/transforms/e59f65ea325f5f272cb2e9d4bcce76a5/transformed/jetified-common-4.1.1/annotations.zip!/" />
+    </ANNOTATIONS>
+    <CLASSES>
+      <root url="jar://$USER_HOME$/.gradle/caches/9.0.0/transforms/e59f65ea325f5f272cb2e9d4bcce76a5/transformed/jetified-common-4.1.1/jars/classes.jar!/" />
+      <root url="file://$USER_HOME$/.gradle/caches/9.0.0/transforms/e59f65ea325f5f272cb2e9d4bcce76a5/transformed/jetified-common-4.1.1/res" />
+      <root url="file://$USER_HOME$/.gradle/caches/9.0.0/transforms/e59f65ea325f5f272cb2e9d4bcce76a5/transformed/jetified-common-4.1.1/AndroidManifest.xml" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES />
+  </library>
+</component>

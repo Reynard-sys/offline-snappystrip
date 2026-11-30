@@ -1,0 +1,10 @@
+export { default as LandingView } from "./components/landing-view";
+export { default as Hero } from "./components/hero";
+export { default as About } from "./components/about";
+export { default as CreateYourWay } from "./components/create-your-way";
+export { default as Upload } from "./components/upload";
+export { default as Download } from "./components/download";
+export { default as Gallery } from "./components/gallery";
+export { default as FAQ } from "./components/faq";
+export { default as Contacts } from "./components/contacts";
+export * from "./data";
