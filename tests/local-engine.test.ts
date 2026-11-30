@@ -98,7 +98,7 @@ async function withIsolatedOfflineEnv(
     fn: (ctx: { rootDir: string }) => Promise<void>,
 ): Promise<void> {
     const savedEnv: Record<string, string | undefined> = {};
-    const keysToManage = [...CLOUD_ENV_KEYS, "SNAPPYSTRIP_DATA_DIR", "SNAPPYSTRIP_DB_PATH"];
+    const keysToManage = [...CLOUD_ENV_KEYS, "SNAPPYSTRIP_DATA_DIR", "SNAPPYSTRIP_DB_PATH", "SNAPPYSTRIP_EVENT_BACKUP_DIR"];
 
     for (const key of keysToManage) {
         savedEnv[key] = process.env[key];
@@ -107,6 +107,7 @@ async function withIsolatedOfflineEnv(
 
     const rootDir = await fsp.mkdtemp(path.join(os.tmpdir(), "snappystrip-issue2-"));
     process.env.SNAPPYSTRIP_DATA_DIR = rootDir;
+    process.env.SNAPPYSTRIP_EVENT_BACKUP_DIR = path.join(rootDir, "event-backup");
 
     try {
         await fn({ rootDir });

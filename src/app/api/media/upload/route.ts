@@ -17,7 +17,9 @@ import {
     getMediaAssetById,
     getMediaExpiresAt,
     isAllowedMediaMimeType,
+    isArchivableMediaType,
     normalizeMimeType,
+    scheduleEventBackupForMediaAsset,
     updateMediaAsset,
     UploadTooLargeError,
     writeBoundedMediaStream,
@@ -143,6 +145,10 @@ export async function POST(request: NextRequest) {
                 return jsonError("Could not update media asset.", 500);
             }
 
+            if (isArchivableMediaType(updated.media_type)) {
+                scheduleEventBackupForMediaAsset(updated);
+            }
+
             return attachCreatorSession(
                 NextResponse.json({
                     assetId: asset.id,
@@ -191,6 +197,13 @@ export async function POST(request: NextRequest) {
         } catch (error) {
             deleteMediaAssetRecord(assetId);
             throw error;
+        }
+
+        if (isArchivableMediaType(mediaType)) {
+            const persistedAsset = getMediaAssetById(assetId);
+            if (persistedAsset) {
+                scheduleEventBackupForMediaAsset(persistedAsset);
+            }
         }
 
         return attachCreatorSession(

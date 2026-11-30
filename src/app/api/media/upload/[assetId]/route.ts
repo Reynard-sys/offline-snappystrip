@@ -6,7 +6,9 @@ import {
     getMaxMediaBytes,
     getMediaAssetById,
     isAllowedMediaMimeType,
+    isArchivableMediaType,
     normalizeMimeType,
+    scheduleEventBackupForMediaAsset,
     updateMediaAsset,
     UploadTooLargeError,
     writeBoundedMediaStream,
@@ -84,11 +86,19 @@ export async function PUT(request: NextRequest, context: UploadPutRouteContext) 
             maxBytes,
         });
 
-        updateMediaAsset(asset.id, {
+        const updatedAsset = updateMediaAsset(asset.id, {
             mimeType: resolvedMimeType,
             sizeBytes: written.sizeBytes,
             deletedAt: null,
         });
+
+        if (isArchivableMediaType(asset.media_type)) {
+            scheduleEventBackupForMediaAsset(updatedAsset ?? {
+                ...asset,
+                mime_type: resolvedMimeType,
+                size_bytes: written.sizeBytes,
+            });
+        }
 
         return NextResponse.json(
             {

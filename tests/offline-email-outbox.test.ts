@@ -38,6 +38,7 @@ import {
     stopEmailOutboxFlusherScheduler,
     updateEmailOutboxJob,
     updateMediaAsset,
+    waitForPendingEventBackups,
 } from "@/lib/local";
 
 const MANAGED_ENV_KEYS = [
@@ -65,6 +66,7 @@ const MANAGED_ENV_KEYS = [
     "SNAPPYSTRIP_OUTBOX_FLUSH_INTERVAL_MS",
     "SNAPPYSTRIP_DATA_DIR",
     "SNAPPYSTRIP_DB_PATH",
+    "SNAPPYSTRIP_EVENT_BACKUP_DIR",
 ] as const;
 
 type CapturedSmtpMessage = {
@@ -336,6 +338,7 @@ async function withIsolatedOfflineEnv(
 
     const rootDir = await fsp.mkdtemp(path.join(os.tmpdir(), "snappystrip-issue6-"));
     process.env.SNAPPYSTRIP_DATA_DIR = rootDir;
+    process.env.SNAPPYSTRIP_EVENT_BACKUP_DIR = path.join(rootDir, "event-backup");
     resetEmailTransport();
     stopEmailOutboxFlusherScheduler();
     closeLocalDatabase();
@@ -343,6 +346,7 @@ async function withIsolatedOfflineEnv(
     try {
         await fn({ rootDir });
     } finally {
+        await waitForPendingEventBackups();
         stopEmailOutboxFlusherScheduler();
         resetEmailTransport();
         closeLocalDatabase();

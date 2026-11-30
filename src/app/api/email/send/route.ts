@@ -23,10 +23,13 @@ import {
     enqueueEmailOutboxJob,
     flushEmailOutbox,
     getMediaAssetById,
+    isArchivableMediaType,
     type MediaAssetRecord,
     normalizeMimeType,
     OutboxAttachmentMissingError,
     OutboxAttachmentTooLargeError,
+    scheduleEventBackupForBuffer,
+    scheduleEventBackupForMediaAsset,
 } from "@/lib/local";
 
 export const runtime = "nodejs";
@@ -194,6 +197,21 @@ async function handleDirectImageAttachmentEmail(
         return jsonError("Email limit reached.", 429);
     }
 
+    scheduleEventBackupForBuffer({
+        data: imageData,
+        mediaType: "final_image",
+        mimeType: imageMimeType,
+    });
+    if (videoData && videoMimeType) {
+        scheduleEventBackupForBuffer({
+            data: videoData,
+            mediaType: "video",
+            mimeType: videoMimeType,
+        });
+    } else if (videoAsset && isArchivableMediaType(videoAsset.media_type)) {
+        scheduleEventBackupForMediaAsset(videoAsset);
+    }
+
     scheduleBackgroundOutboxFlush();
 
     return NextResponse.json(
@@ -283,6 +301,13 @@ async function handleStoredAssetEmail(
 
     if (!result.ok) {
         return jsonError("Email limit reached.", 429);
+    }
+
+    if (isArchivableMediaType(asset.media_type)) {
+        scheduleEventBackupForMediaAsset(asset);
+    }
+    if (videoAsset && isArchivableMediaType(videoAsset.media_type)) {
+        scheduleEventBackupForMediaAsset(videoAsset);
     }
 
     scheduleBackgroundOutboxFlush();
