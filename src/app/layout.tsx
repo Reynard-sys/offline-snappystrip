@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
+import DesktopNetworkSync from "@/components/desktop/desktop-network-sync";
 import ImageDragGuard from "@/components/ui/image-drag-guard";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
 import "./globals.css";
@@ -77,6 +78,7 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <body className="font-quicksand" suppressHydrationWarning>
+        <DesktopNetworkSync />
         <ImageDragGuard />
         {children}
       </body>

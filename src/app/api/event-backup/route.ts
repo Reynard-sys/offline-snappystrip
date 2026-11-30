@@ -1,9 +1,9 @@
-import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { MAX_VIDEO_BYTES } from "@/lib/backend/constants";
 import { getCreatorSession } from "@/lib/backend/creator-session";
 import { jsonError } from "@/lib/backend/http";
+import { isLocalAdminRequestAuthorized, isLoopbackRequest } from "@/lib/backend/internal-auth";
 import { enforceLocalSecurityRateLimits, getClientIp } from "@/lib/backend/rate-limit";
 import {
     checkEventBackupDuplicateByDedupeKey,
@@ -38,60 +38,12 @@ const triggerAssetBackupSchema = z.object({
     dedupeKey: z.string().trim().min(1).max(200).optional(),
 });
 
-function timingSafeMatches(provided: string | null, expected: string): boolean {
-    if (!provided) return false;
-    const providedBuf = Buffer.from(provided);
-    const expectedBuf = Buffer.from(expected);
-
-    if (providedBuf.length !== expectedBuf.length) {
-        return false;
-    }
-
-    return crypto.timingSafeEqual(providedBuf, expectedBuf);
-}
-
-function extractHostname(hostHeader: string | null): string {
-    if (!hostHeader) return "";
-    const trimmed = hostHeader.trim().toLowerCase();
-
-    if (trimmed.startsWith("[")) {
-        const closingIndex = trimmed.indexOf("]");
-        return closingIndex > 1 ? trimmed.slice(1, closingIndex) : "";
-    }
-
-    return trimmed.split(":")[0] ?? "";
-}
-
-function isLoopbackHost(hostHeader: string | null): boolean {
-    const hostname = extractHostname(hostHeader);
-    return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
-}
-
-function isLoopbackIp(ipHeader: string | null): boolean {
-    if (!ipHeader) return true;
-    const firstIp = ipHeader.split(",")[0]?.trim().toLowerCase() ?? "";
-    return (
-        firstIp === "127.0.0.1"
-        || firstIp === "::1"
-        || firstIp === "::ffff:127.0.0.1"
-    );
-}
-
-function isLoopbackRequest(request: NextRequest): boolean {
-    const forwardedFor = request.headers.get("x-forwarded-for") ?? request.headers.get("x-real-ip");
-    return isLoopbackHost(request.headers.get("host")) && isLoopbackIp(forwardedFor);
-}
-
 function isAdminAuthorized(request: NextRequest): boolean {
-    const secret = process.env.EVENT_BACKUP_ADMIN_SECRET?.trim()
-        || process.env.OUTBOX_ADMIN_SECRET?.trim()
-        || process.env.CRON_SECRET?.trim();
-
-    if (secret && timingSafeMatches(request.headers.get("authorization"), `Bearer ${secret}`)) {
-        return true;
-    }
-
-    return !secret && isLoopbackRequest(request);
+    return isLocalAdminRequestAuthorized(request, [
+        "EVENT_BACKUP_ADMIN_SECRET",
+        "OUTBOX_ADMIN_SECRET",
+        "CRON_SECRET",
+    ]);
 }
 
 function serializeBackupRecord(record: EventBackupRecord) {

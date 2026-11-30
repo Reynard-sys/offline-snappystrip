@@ -1,6 +1,6 @@
-import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { jsonError } from "@/lib/backend/http";
+import { isLocalAdminRequestAuthorized } from "@/lib/backend/internal-auth";
 import {
     flushEmailOutbox,
     getEmailOutboxStatusSnapshot,
@@ -10,55 +10,8 @@ import {
 
 export const runtime = "nodejs";
 
-function timingSafeMatches(provided: string | null, expected: string): boolean {
-    if (!provided) return false;
-    const providedBuf = Buffer.from(provided);
-    const expectedBuf = Buffer.from(expected);
-
-    if (providedBuf.length !== expectedBuf.length) {
-        return false;
-    }
-
-    return crypto.timingSafeEqual(providedBuf, expectedBuf);
-}
-
-function extractHostname(hostHeader: string | null): string {
-    if (!hostHeader) return "";
-    const trimmed = hostHeader.trim().toLowerCase();
-
-    if (trimmed.startsWith("[")) {
-        const closingIndex = trimmed.indexOf("]");
-        return closingIndex > 1 ? trimmed.slice(1, closingIndex) : "";
-    }
-
-    return trimmed.split(":")[0] ?? "";
-}
-
-function isLoopbackHost(hostHeader: string | null): boolean {
-    const hostname = extractHostname(hostHeader);
-    return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
-}
-
-function isLoopbackIp(ipHeader: string | null): boolean {
-    if (!ipHeader) return true;
-    const firstIp = ipHeader.split(",")[0]?.trim().toLowerCase() ?? "";
-    return (
-        firstIp === "127.0.0.1"
-        || firstIp === "::1"
-        || firstIp === "::ffff:127.0.0.1"
-    );
-}
-
 function isAuthorized(request: NextRequest): boolean {
-    const secret = process.env.CRON_SECRET?.trim() || process.env.OUTBOX_ADMIN_SECRET?.trim();
-
-    if (secret && timingSafeMatches(request.headers.get("authorization"), `Bearer ${secret}`)) {
-        return true;
-    }
-
-    // In local offline mode without an explicit secret, allow local loopback calls only.
-    const forwardedFor = request.headers.get("x-forwarded-for") ?? request.headers.get("x-real-ip");
-    return !secret && isLoopbackHost(request.headers.get("host")) && isLoopbackIp(forwardedFor);
+    return isLocalAdminRequestAuthorized(request, ["CRON_SECRET", "OUTBOX_ADMIN_SECRET"]);
 }
 
 function serializeOutboxJob(job: EmailOutboxRecord) {

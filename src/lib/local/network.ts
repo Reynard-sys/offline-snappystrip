@@ -1,5 +1,6 @@
 import os, { type NetworkInterfaceInfo } from "node:os";
 import type { LocalEnv } from "./paths";
+import { deleteAppSetting, getAppSetting, setAppSetting } from "./repositories";
 
 export class NoLocalLanNetworkError extends Error {
     constructor(
@@ -12,10 +13,45 @@ export class NoLocalLanNetworkError extends Error {
 
 export type NetworkInterfacesMap = NodeJS.Dict<NetworkInterfaceInfo[]>;
 
+export type LanInterfaceKind = "wifi" | "ethernet" | "bridge" | "other";
+
+export type LanInterfaceCandidate = {
+    interfaceName: string;
+    address: string;
+    kind: LanInterfaceKind;
+    score: number;
+    isPrivate: boolean;
+};
+
+export type ActiveLanResolutionSource =
+    | "env_override"
+    | "preferred_interface"
+    | "auto"
+    | "none";
+
+export type ActiveLanState = {
+    lanIp: string | null;
+    interfaceName: string | null;
+    kind: LanInterfaceKind | null;
+    port: string;
+    baseUrl: string | null;
+    preferredInterface: string | null;
+    interfaces: LanInterfaceCandidate[];
+    source: ActiveLanResolutionSource;
+};
+
 export type LanDetectionOptions = {
     env?: LocalEnv;
     interfaces?: NetworkInterfacesMap;
     preferredHost?: string | null;
+    preferredInterface?: string | null;
+};
+
+export const LAN_PREFERRED_INTERFACE_SETTING_KEY = "lan_preferred_interface";
+const VALID_INTERFACE_NAME_PATTERN = /^[a-zA-Z0-9._-]{1,64}$/;
+
+const globalForLan = globalThis as typeof globalThis & {
+    __snappystripRuntimePreferredInterface?: string | null;
 };
 
 const IGNORED_INTERFACE_PATTERNS: readonly RegExp[] = [
@@ -110,8 +146,26 @@ export function isUsableLanIpv4(value: string): boolean {
     return true;
 }
 
-function isIgnoredInterfaceName(name: string): boolean {
+export function isIgnoredInterfaceName(name: string): boolean {
     return IGNORED_INTERFACE_PATTERNS.some((pattern) => pattern.test(name));
+}
+
+export function classifyLanInterfaceKind(name: string): LanInterfaceKind {
+    const normalized = name.trim();
+
+    if (normalized === "en0" || /^(wl|wlan|wi-?fi)/i.test(normalized)) {
+        return "wifi";
+    }
+
+    if (/^en\d+$/.test(normalized) || /^(eth|eno|enp|ens)/i.test(normalized)) {
+        return "ethernet";
+    }
+
+    if (/^bridge\d*$/i.test(normalized)) {
+        return "bridge";
+    }
+
+    return "other";
 }
 
 function scoreInterfaceName(name: string): number {
@@ -190,25 +244,62 @@ function isIpv4Family(family: string | number): boolean {
     return family === "IPv4" || family === 4;
 }
 
-export function detectLocalLanIpv4(options: LanDetectionOptions = {}): string | null {
-    const env = options.env ?? process.env;
-    const configuredOverride = env.SNAPPYSTRIP_LAN_IP?.trim() || env.LAN_IP?.trim();
+export function normalizePreferredLanInterface(value: string | null | undefined): string | null {
+    if (typeof value !== "string") return null;
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.toLowerCase() === "auto") return null;
+    if (!VALID_INTERFACE_NAME_PATTERN.test(trimmed)) return null;
+    if (isIgnoredInterfaceName(trimmed)) return null;
+    return trimmed;
+}
 
-    if (configuredOverride && isUsableLanIpv4(configuredOverride)) {
-        return configuredOverride;
+export function getPreferredLanInterface(env: LocalEnv = process.env): string | null {
+    const envPreferred = normalizePreferredLanInterface(env.SNAPPYSTRIP_LAN_INTERFACE);
+    if (envPreferred) {
+        return envPreferred;
     }
 
+    if (globalForLan.__snappystripRuntimePreferredInterface !== undefined) {
+        return globalForLan.__snappystripRuntimePreferredInterface;
+    }
+
+    try {
+        return normalizePreferredLanInterface(getAppSetting(LAN_PREFERRED_INTERFACE_SETTING_KEY, env));
+    } catch {
+        return null;
+    }
+}
+
+export function setPreferredLanInterface(
+    interfaceName: string | null,
+    env: LocalEnv = process.env,
+): string | null {
+    if (interfaceName === null || interfaceName.trim() === "" || interfaceName.trim().toLowerCase() === "auto") {
+        globalForLan.__snappystripRuntimePreferredInterface = null;
+        deleteAppSetting(LAN_PREFERRED_INTERFACE_SETTING_KEY, env);
+        return null;
+    }
+
+    const normalized = normalizePreferredLanInterface(interfaceName);
+    if (!normalized) {
+        throw new Error(`Invalid preferred LAN interface name: "${interfaceName}".`);
+    }
+
+    setAppSetting(LAN_PREFERRED_INTERFACE_SETTING_KEY, normalized, env);
+    globalForLan.__snappystripRuntimePreferredInterface = normalized;
+    return normalized;
+}
+
+export function clearRuntimePreferredLanInterfaceCache(): void {
+    delete globalForLan.__snappystripRuntimePreferredInterface;
+}
+
+export function listLocalLanInterfaces(options: LanDetectionOptions = {}): LanInterfaceCandidate[] {
     const interfaces = options.interfaces ?? os.networkInterfaces();
     const preferredHost = extractHostWithoutPort(options.preferredHost);
     const preferredIp = preferredHost && isUsableLanIpv4(preferredHost) ? preferredHost : null;
 
-    type Candidate = {
-        address: string;
-        interfaceName: string;
-        score: number;
-    };
-
-    const candidates: Candidate[] = [];
+    const candidates: LanInterfaceCandidate[] = [];
 
     for (const [interfaceName, entries] of Object.entries(interfaces)) {
         if (!entries || isIgnoredInterfaceName(interfaceName)) {
@@ -234,15 +325,13 @@ export function detectLocalLanIpv4(options: LanDetectionOptions = {}): string | 
             }
 
             candidates.push({
-                address,
                 interfaceName,
+                address,
+                kind: classifyLanInterfaceKind(interfaceName),
                 score,
+                isPrivate: isPrivateLanIpv4(address),
             });
         }
-    }
-
-    if (candidates.length === 0) {
-        return null;
     }
 
     candidates.sort((left, right) => {
@@ -255,6 +344,115 @@ export function detectLocalLanIpv4(options: LanDetectionOptions = {}): string | 
 
         return left.address.localeCompare(right.address);
     });
+
+    return candidates;
+}
+
+export function resolveActiveLanState(
+    request?: Pick<Request, "headers" | "url"> | null,
+    options: Omit<LanDetectionOptions, "preferredHost"> = {},
+): ActiveLanState {
+    const env = options.env ?? process.env;
+    const port = resolveLocalServerPort(request, env);
+    const portSuffix = port === "80" ? "" : `:${port}`;
+    const preferredHost = request?.headers.get("x-forwarded-host")
+        || request?.headers.get("host")
+        || null;
+
+    const interfaces = listLocalLanInterfaces({
+        env,
+        interfaces: options.interfaces,
+        preferredHost,
+    });
+
+    const configuredOverride = env.SNAPPYSTRIP_LAN_IP?.trim() || env.LAN_IP?.trim();
+    const preferredInterface = options.preferredInterface !== undefined
+        ? normalizePreferredLanInterface(options.preferredInterface)
+        : (options.interfaces ? normalizePreferredLanInterface(env.SNAPPYSTRIP_LAN_INTERFACE) : getPreferredLanInterface(env));
+
+    if (configuredOverride && isUsableLanIpv4(configuredOverride)) {
+        const matched = interfaces.find((candidate) => candidate.address === configuredOverride) ?? null;
+        return {
+            lanIp: configuredOverride,
+            interfaceName: matched?.interfaceName ?? null,
+            kind: matched?.kind ?? null,
+            port,
+            baseUrl: `http://${configuredOverride}${portSuffix}`,
+            preferredInterface,
+            interfaces,
+            source: "env_override",
+        };
+    }
+
+    if (preferredInterface) {
+        const preferredCandidate = interfaces.find(
+            (candidate) => candidate.interfaceName === preferredInterface,
+        );
+        if (preferredCandidate) {
+            return {
+                lanIp: preferredCandidate.address,
+                interfaceName: preferredCandidate.interfaceName,
+                kind: preferredCandidate.kind,
+                port,
+                baseUrl: `http://${preferredCandidate.address}${portSuffix}`,
+                preferredInterface,
+                interfaces,
+                source: "preferred_interface",
+            };
+        }
+    }
+
+    const best = interfaces[0] ?? null;
+    if (!best) {
+        return {
+            lanIp: null,
+            interfaceName: null,
+            kind: null,
+            port,
+            baseUrl: null,
+            preferredInterface,
+            interfaces,
+            source: "none",
+        };
+    }
+
+    return {
+        lanIp: best.address,
+        interfaceName: best.interfaceName,
+        kind: best.kind,
+        port,
+        baseUrl: `http://${best.address}${portSuffix}`,
+        preferredInterface,
+        interfaces,
+        source: "auto",
+    };
+}
+
+export function detectLocalLanIpv4(options: LanDetectionOptions = {}): string | null {
+    const env = options.env ?? process.env;
+    const configuredOverride = env.SNAPPYSTRIP_LAN_IP?.trim() || env.LAN_IP?.trim();
+
+    if (configuredOverride && isUsableLanIpv4(configuredOverride)) {
+        return configuredOverride;
+    }
+
+    const candidates = listLocalLanInterfaces(options);
+    if (candidates.length === 0) {
+        return null;
+    }
+
+    const preferredInterface = options.preferredInterface !== undefined
+        ? normalizePreferredLanInterface(options.preferredInterface)
+        : (options.interfaces ? normalizePreferredLanInterface(env.SNAPPYSTRIP_LAN_INTERFACE) : getPreferredLanInterface(env));
+
+    if (preferredInterface) {
+        const preferredCandidate = candidates.find(
+            (candidate) => candidate.interfaceName === preferredInterface,
+        );
+        if (preferredCandidate) {
+            return preferredCandidate.address;
+        }
+    }
 
     return candidates[0].address;
 }
@@ -315,22 +513,11 @@ export function getLocalLanBaseUrl(
     request?: Pick<Request, "headers" | "url"> | null,
     options: Omit<LanDetectionOptions, "preferredHost"> = {},
 ): string {
-    const env = options.env ?? process.env;
-    const preferredHost = request?.headers.get("x-forwarded-host")
-        || request?.headers.get("host")
-        || null;
-    const lanIp = detectLocalLanIpv4({
-        env,
-        interfaces: options.interfaces,
-        preferredHost,
-    });
+    const state = resolveActiveLanState(request, options);
 
-    if (!lanIp) {
+    if (!state.baseUrl) {
         throw new NoLocalLanNetworkError();
     }
 
-    const port = resolveLocalServerPort(request, env);
-    const portSuffix = port === "80" ? "" : `:${port}`;
-
-    return `http://${lanIp}${portSuffix}`;
+    return state.baseUrl;
 }
