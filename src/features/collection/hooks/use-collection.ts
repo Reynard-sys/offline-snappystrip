@@ -1,17 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import {
-    getGuestSavedStrips,
-    type GuestSavedStrip,
-} from "@/components/ui/collection-container";
+import { getGuestSavedStrips } from "@/components/ui/collection-container";
 import { useAuthUser } from "@/hooks/use-auth-user";
 import { getResponseError, readJsonResponse } from "@/lib/http-client";
 import { usePhotoboothSessionStore, type CustomStripConfig } from "@/stores/photobooth-session-store";
 
 export const GUEST_CUSTOM_STRIPS_STORAGE_KEY = "snapstrip:guest-custom-strips";
 export const COLLECTION_LOGIN_IMPORT_PENDING_KEY = "snapstrip:collection-login-import-pending";
-export const MAX_ACCOUNT_CUSTOM_STRIPS = 4;
 const AUTH_READY_RETRY_COUNT = 8;
 const AUTH_READY_RETRY_DELAY_MS = 350;
 
@@ -169,42 +165,26 @@ export function useCollection() {
                     return;
                 }
 
-                const collectionResponse = await fetchWithAuthRetry("/api/collection", {
-                    headers: { "Cache-Control": "no-cache, no-store, must-revalidate" },
-                });
-                const collectionPayload = await readJsonResponse(collectionResponse);
-
-                if (!collectionResponse.ok) {
-                    throw new Error(getResponseError(collectionPayload, "Could not load your collection."));
-                }
-
-                const accountSavedStrips = Array.isArray(collectionPayload.strips)
-                    ? collectionPayload.strips as GuestSavedStrip[]
-                    : [];
-                const remainingCapacity = Math.max(0, MAX_ACCOUNT_CUSTOM_STRIPS - accountSavedStrips.length);
-
-                if (remainingCapacity === 0) {
-                    if (cancelled) return;
-                    hasStartedImportRef.current = false;
-                    setImportStatus("waiting");
-                    setImportMessage("Your account collection is full. Delete existing strip below to import your new strip.");
-                    return;
-                }
-
-                const stripsToImport = guestSavedStrips.slice(0, remainingCapacity);
                 const importedGuestIds = new Set<string>();
                 let importedCount = 0;
 
-                for (const guestStrip of stripsToImport) {
+                for (const guestStrip of guestSavedStrips) {
                     if (cancelled) break;
 
                     const customStrip = guestStrip?.finalStripConfig?.customStrip;
-
-                    if (!customStrip) {
-                        continue;
-                    }
-
-                    const customDesignAssetId = await uploadCustomDesignAsset(customStrip);
+                    const customDesignAssetId = customStrip
+                        ? await uploadCustomDesignAsset(customStrip)
+                        : null;
+                    const finalStripConfig = customStrip
+                        ? {
+                            ...guestStrip.finalStripConfig,
+                            customStrip: {
+                                ...customStrip,
+                                stripPhotoUrl: null,
+                                stripAssetId: customDesignAssetId,
+                            },
+                        }
+                        : guestStrip.finalStripConfig;
                     const response = await fetchWithAuthRetry("/api/collection/save", {
                         method: "POST",
                         headers: {
@@ -215,14 +195,7 @@ export function useCollection() {
                             name: guestStrip.name?.trim() || "Strip1",
                             selectedMode: guestStrip.selectedMode ?? "IG story",
                             editorMode: guestStrip.finalStripConfig.editorMode,
-                            finalStripConfig: {
-                                ...guestStrip.finalStripConfig,
-                                customStrip: {
-                                    ...customStrip,
-                                    stripPhotoUrl: null,
-                                    stripAssetId: customDesignAssetId,
-                                },
-                            },
+                            finalStripConfig,
                             customDesignAssetId,
                         }),
                     });

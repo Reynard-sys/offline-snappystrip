@@ -1,8 +1,9 @@
-const unsafeUrlPrefixes = ["blob:", "data:", "http://", "https://"];
+const unsafeUrlPrefixes = ["blob:", "data:", "http://", "https://", "javascript:", "//"];
 
 export function containsUnsafeClientUrl(value: unknown): boolean {
     if (typeof value === "string") {
-        return unsafeUrlPrefixes.some((prefix) => value.startsWith(prefix));
+        const normalized = value.trim().toLowerCase();
+        return unsafeUrlPrefixes.some((prefix) => normalized.startsWith(prefix));
     }
 
     if (Array.isArray(value)) {
@@ -14,6 +15,26 @@ export function containsUnsafeClientUrl(value: unknown): boolean {
     }
 
     return false;
+}
+
+export function normalizeStripConfigForStorage(
+    finalStripConfig: Record<string, unknown>,
+    customDesignAssetId: string | null,
+): Record<string, unknown> {
+    if (!("customStrip" in finalStripConfig) || !finalStripConfig.customStrip || typeof finalStripConfig.customStrip !== "object") {
+        return finalStripConfig;
+    }
+
+    const customStrip = finalStripConfig.customStrip as Record<string, unknown>;
+
+    return {
+        ...finalStripConfig,
+        customStrip: {
+            ...customStrip,
+            stripPhotoUrl: null,
+            stripAssetId: customDesignAssetId ?? (typeof customStrip.stripAssetId === "string" ? customStrip.stripAssetId : null),
+        },
+    };
 }
 
 export function attachCustomDesignUrlToConfig(

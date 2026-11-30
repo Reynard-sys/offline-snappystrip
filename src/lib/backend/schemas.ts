@@ -62,7 +62,7 @@ export const saveStripSchema = z.object({
     name: z.string().trim().min(1).max(80).optional(),
     preferredName: z.string().trim().min(1).max(80).optional(),
     selectedMode: stripModeSchema,
-    editorMode: z.enum(["minimalist", "premade", "uploaded", "custom"]),
+    editorMode: z.enum(["minimalist", "premade", "uploaded", "custom", "collab"]),
     finalStripConfig: z.record(z.string(), z.unknown()),
     customDesignAssetId: z.string().uuid().nullable().optional(),
 });

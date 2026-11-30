@@ -166,6 +166,33 @@ export function getMediaAssetById(
     return row ?? null;
 }
 
+const SQLITE_IN_CHUNK_SIZE = 500;
+
+export function listMediaAssetsByIds(
+    ids: readonly string[],
+    env: LocalEnv = process.env,
+): MediaAssetRecord[] {
+    const uniqueIds = Array.from(new Set(ids.filter((id) => typeof id === "string" && id.length > 0)));
+    if (uniqueIds.length === 0) {
+        return [];
+    }
+
+    const db = getLocalDatabase(env);
+    const results: MediaAssetRecord[] = [];
+
+    for (let offset = 0; offset < uniqueIds.length; offset += SQLITE_IN_CHUNK_SIZE) {
+        const chunk = uniqueIds.slice(offset, offset + SQLITE_IN_CHUNK_SIZE);
+        const placeholders = chunk.map(() => "?").join(", ");
+        const rows = db
+            .prepare(`SELECT * FROM media_assets WHERE id IN (${placeholders})`)
+            .all(...chunk) as MediaAssetRecord[];
+
+        results.push(...rows);
+    }
+
+    return results;
+}
+
 export type UpdateMediaAssetInput = {
     bucket?: LocalMediaBucket;
     objectKey?: string;
@@ -525,7 +552,7 @@ export function listSavedStripsByOwner(
 ): SavedStripRecord[] {
     const db = getLocalDatabase(env);
     return db
-        .prepare("SELECT * FROM saved_strips WHERE owner_id = ? ORDER BY created_at DESC")
+        .prepare("SELECT * FROM saved_strips WHERE owner_id = ? ORDER BY created_at DESC, rowid DESC")
         .all(ownerId) as SavedStripRecord[];
 }
 

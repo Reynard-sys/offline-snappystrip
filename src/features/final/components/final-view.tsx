@@ -6,7 +6,15 @@ import ActionButton from "@/components/ui/action-button";
 import Link from "next/link";
 import { usePhotoboothSessionStore } from "@/stores/photobooth-session-store";
 import { savePendingSavedStripUse } from "@/lib/saved-strip-use-flow";
-import { setIntendedEditor } from "@/lib/intended-editor";
+import { setIntendedEditor, type IntendedEditor } from "@/lib/intended-editor";
+
+function resolveTargetEditor(editorMode: string | undefined): IntendedEditor {
+    if (editorMode === "minimalist" || editorMode === "premade" || editorMode === "collab") {
+        return editorMode;
+    }
+
+    return "uploaded";
+}
 import ResponsiveNavbar from "@/components/ui/responsive-navbar";
 import PageBackground from "@/components/ui/page-background";
 import CustomStripUploadRouteGuard from "@/components/ui/custom-strip-upload-route-guard";
@@ -37,7 +45,7 @@ function MobileFinal() {
             },
             lastSavedStripName,
         );
-        setIntendedEditor("uploaded");
+        setIntendedEditor(resolveTargetEditor(finalStripConfig.editorMode));
     };
 
     return (
@@ -148,7 +156,7 @@ function TabletFinal() {
             },
             lastSavedStripName,
         );
-        setIntendedEditor("uploaded");
+        setIntendedEditor(resolveTargetEditor(finalStripConfig.editorMode));
     };
 
     return (
@@ -259,7 +267,7 @@ function DesktopFinal() {
             },
             lastSavedStripName,
         );
-        setIntendedEditor("uploaded");
+        setIntendedEditor(resolveTargetEditor(finalStripConfig.editorMode));
     };
 
     return (
