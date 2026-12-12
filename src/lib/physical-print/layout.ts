@@ -69,15 +69,17 @@ const LAYOUTS: Record<PhysicalPrintPaperSize, Record<PhysicalPrintMode, Physical
                 { x: 590, y: 50, width: 562, height: 1311 },
             ],
         },
-        // Standard 4: source 600×1800 (1:3), safe height = 1748 - 50 (top) - 57 (bottom) = 1641px,
-        //   width = 1641 / 3 = 547px (exact 1:3), 2 strips side by side starting at x = 28 (total right 1122px)
+        // Standard 4: source 600×1800 (1:3), 2 strips side by side maximizing safe width (1125px) so there is no right gap,
+        //   width = 562px each (x = 28, 590 → right 1152px), height = 562 * 3 = 1686px (exact 1:3),
+        //   45px taller than safe height (1641px), split evenly across top/bottom cuttable border:
+        //   y = 50 - 22 = 28 (22px top overlap), bottom = 1714 (23px bottom overlap past 1691)
         "Standard 4": {
             mode: "Standard 4",
             paperSize: "4r",
             sheet: PHYSICAL_PRINT_SHEETS["4r"],
             placements: [
-                { x: 28, y: 50, width: 547, height: 1641 },
-                { x: 575, y: 50, width: 547, height: 1641 },
+                { x: 28, y: 28, width: 562, height: 1686 },
+                { x: 590, y: 28, width: 562, height: 1686 },
             ],
         },
         // IG story: source 1080×1920 (9:16), rotated 90° clockwise, 3 copies filling safe height 1641px (y = 50..1691),

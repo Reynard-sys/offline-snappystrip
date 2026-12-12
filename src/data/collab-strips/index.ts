@@ -16,12 +16,13 @@ import { hungergamesCampaign } from "./campaigns/9";
 import { awsCampaign } from "./campaigns/10";
 import { netconfCampaign } from "./campaigns/11";
 import { dismissaltimeCampaign } from "./campaigns/12";
+import { saturnCampaign } from "./campaigns/13";
 
 
 
 export type { CollabAvailability, CollabCampaign, CollabStrip } from "./types";
 
-export const COLLAB_CAMPAIGNS: CollabCampaign[] = [mscphCampaign, cfbciCampaign, onepieceCampaign, sevenCampaign, flmCampaign, marcoCampaign, vherCampaign, halloweenCampaign, hungergamesCampaign, awsCampaign, netconfCampaign, dismissaltimeCampaign];
+export const COLLAB_CAMPAIGNS: CollabCampaign[] = [mscphCampaign, cfbciCampaign, onepieceCampaign, sevenCampaign, flmCampaign, marcoCampaign, vherCampaign, halloweenCampaign, hungergamesCampaign, awsCampaign, netconfCampaign, dismissaltimeCampaign, saturnCampaign];
 
 export function findCollabCampaign(collabId: string | null | undefined) {
     if (!collabId) return null;
