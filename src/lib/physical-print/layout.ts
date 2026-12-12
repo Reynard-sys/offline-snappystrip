@@ -69,17 +69,16 @@ const LAYOUTS: Record<PhysicalPrintPaperSize, Record<PhysicalPrintMode, Physical
                 { x: 590, y: 50, width: 562, height: 1311 },
             ],
         },
-        // Standard 4: source 600×1800 (1:3), 2 strips side by side maximizing safe width (1125px) so there is no right gap,
-        //   width = 562px each (x = 28, 590 → right 1152px), height = 562 * 3 = 1686px (exact 1:3),
-        //   45px taller than safe height (1641px), split evenly across top/bottom cuttable border:
-        //   y = 50 - 22 = 28 (22px top overlap), bottom = 1714 (23px bottom overlap past 1691)
+        // Standard 4: source 600×1800 (1:3), physically calibrated on Canon SELPHY CP1500 4R:
+        //   y = 50..1697 (height = 1647px → 0.5mm top & 0.5mm bottom overlap),
+        //   x = 30..1144 (width = 557px each, x = 30, 587 → 0mm left & 0mm right gap)
         "Standard 4": {
             mode: "Standard 4",
             paperSize: "4r",
             sheet: PHYSICAL_PRINT_SHEETS["4r"],
             placements: [
-                { x: 28, y: 28, width: 562, height: 1686 },
-                { x: 590, y: 28, width: 562, height: 1686 },
+                { x: 30, y: 50, width: 557, height: 1647 },
+                { x: 587, y: 50, width: 557, height: 1647 },
             ],
         },
         // IG story: source 1080×1920 (9:16), rotated 90° clockwise, 3 copies filling safe height 1641px (y = 50..1691),

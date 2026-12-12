@@ -586,8 +586,8 @@ test("preserves 100% identical calibrated Canon SELPHY CP1500 4R and Photo L lay
         { x: 590, y: 50, width: 562, height: 1311 },
     ]);
     assert.deepEqual(getPhysicalPrintLayout("Standard 4", "4r").placements, [
-        { x: 28, y: 28, width: 562, height: 1686 },
-        { x: 590, y: 28, width: 562, height: 1686 },
+        { x: 30, y: 50, width: 557, height: 1647 },
+        { x: 587, y: 50, width: 557, height: 1647 },
     ]);
     assert.deepEqual(getPhysicalPrintLayout("IG story", "4r").placements, [
         { x: 28, y: 50, width: 972, height: 547, rotation: 90 },
